@@ -1,0 +1,35 @@
+{
+  "selected_model": "Random Forest Regressor",
+  "saved_model_path": "models\\price_prediction_model.joblib",
+  "target_variable": "future_price_7d",
+  "prediction_horizon_days": 7,
+  "features": [
+    "current_price",
+    "previous_price",
+    "7_day_average",
+    "price_change",
+    "price_change_percent",
+    "day_of_week",
+    "month"
+  ],
+  "feature_count": 7,
+  "evaluation_metrics": {
+    "test_mae": 1113.9835394565598,
+    "test_rmse": 1620.33411691023,
+    "test_r2": 0.9981588716647593
+  },
+  "all_models_evaluated": {
+    "LinearRegression": {
+      "mae": 1646.6016204285222,
+      "rmse": 2031.2043730327694,
+      "r2": 0.9971067753612318
+    },
+    "RandomForestRegressor": {
+      "mae": 1113.9835394565598,
+      "rmse": 1620.33411691023,
+      "r2": 0.9981588716647593
+    }
+  },
+  "selection_reason": "Random Forest Regressor achieved a lower MAE (INR 1113.98) compared to Linear Regression (INR 1646.60) on the chronological test split.",
+  "timestamp_utc": "2026-09-28T12:46:13.412058+00:00"
+}
