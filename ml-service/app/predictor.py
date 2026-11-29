@@ -3,6 +3,7 @@ ML Price Predictor — loads trained model and makes price predictions.
 """
 
 import json
+import logging
 import os
 from typing import List, Dict, Any
 
@@ -25,6 +26,8 @@ from app.schemas import (
     Recommendation,
 )
 
+logger = logging.getLogger("ml_service.predictor")
+
 
 class PricePredictor:
     """
@@ -41,22 +44,36 @@ class PricePredictor:
     def _load(self) -> None:
         """Attempt to load the model and metadata from disk."""
         try:
+            logger.info("Attempting to load model from resolved path: %s", MODEL_PATH)
             if os.path.exists(MODEL_PATH):
                 self.model = joblib.load(MODEL_PATH)
                 if os.path.exists(METADATA_PATH):
-                    with open(METADATA_PATH, encoding="utf-8") as f:
-                        self.metadata = json.load(f)
+                    try:
+                        with open(METADATA_PATH, encoding="utf-8") as f:
+                            self.metadata = json.load(f)
+                    except Exception as meta_exc:
+                        logger.warning("Failed to parse metadata at '%s': %s", METADATA_PATH, meta_exc)
+                        print(f"[ML] Warning: Could not parse metadata from '{METADATA_PATH}': {meta_exc}")
+                else:
+                    logger.warning("No metadata found at resolved path '%s'.", METADATA_PATH)
+
+                model_name = self.metadata.get("model_name") or self.metadata.get("selected_model", "Unknown")
+                version = self.metadata.get("version", "1.0")
+                logger.info("[ML] Model loaded successfully: %s v%s from '%s'", model_name, version, MODEL_PATH)
                 print(
-                    f"[ML] Model loaded: {self.metadata.get('model_name', 'Unknown')} "
-                    f"v{self.metadata.get('version', '1.0')}"
+                    f"[ML] Model loaded: {model_name} "
+                    f"v{version}"
                 )
             else:
+                msg = f"No model found at resolved path '{MODEL_PATH}'."
+                logger.error("[ML] %s", msg)
                 print(
-                    f"[ML] No model found at '{MODEL_PATH}'. "
-                    "Run training/train.py to train the model before starting the service."
+                    f"[ML] {msg} "
+                    "Ensure the model file exists or configure MODEL_PATH correctly."
                 )
         except Exception as exc:  # pylint: disable=broad-except
-            print(f"[ML] Failed to load model: {exc}")
+            logger.error("[ML] Failed to load model from '%s': %s", MODEL_PATH, exc, exc_info=True)
+            print(f"[ML] Failed to load model from '{MODEL_PATH}': {exc}")
             self.model = None
 
     def is_loaded(self) -> bool:

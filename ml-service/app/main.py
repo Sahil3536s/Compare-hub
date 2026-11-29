@@ -40,8 +40,8 @@ async def health_check() -> HealthResponse:
     return HealthResponse(
         status="UP",
         model_loaded=predictor.is_loaded(),
-        model_name=predictor.metadata.get("model_name"),
-        model_version=predictor.metadata.get("version"),
+        model_name=predictor.metadata.get("model_name") or predictor.metadata.get("selected_model"),
+        model_version=predictor.metadata.get("version", "1.0"),
     )
 
 
@@ -52,15 +52,19 @@ async def model_info() -> dict:
     Does NOT expose training controls.
     """
     if not predictor.is_loaded():
-        raise HTTPException(status_code=503, detail="Model not loaded. Run training/train.py first.")
+        raise HTTPException(
+            status_code=503,
+            detail="Model not loaded. Ensure the model artifact is present at the configured MODEL_PATH.",
+        )
+    eval_metrics = predictor.metadata.get("evaluation_metrics", {})
     return {
-        "model_name": predictor.metadata.get("model_name"),
-        "version": predictor.metadata.get("version"),
-        "training_date": predictor.metadata.get("training_date"),
+        "model_name": predictor.metadata.get("model_name") or predictor.metadata.get("selected_model"),
+        "version": predictor.metadata.get("version", "1.0"),
+        "training_date": predictor.metadata.get("training_date") or predictor.metadata.get("timestamp_utc"),
         "training_samples": predictor.metadata.get("training_samples"),
-        "mae": predictor.metadata.get("mae"),
-        "rmse": predictor.metadata.get("rmse"),
-        "r2": predictor.metadata.get("r2"),
+        "mae": predictor.metadata.get("mae", eval_metrics.get("test_mae")),
+        "rmse": predictor.metadata.get("rmse", eval_metrics.get("test_rmse")),
+        "r2": predictor.metadata.get("r2", eval_metrics.get("test_r2")),
         "prediction_horizon_days": predictor.metadata.get("prediction_horizon_days", 7),
         "feature_count": len(predictor.metadata.get("features", [])),
     }

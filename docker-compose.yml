@@ -47,8 +47,8 @@ services:
       ML_SERVICE_PORT: 8000
       MIN_HISTORY_POINTS: 20
       BUY_WAIT_THRESHOLD_PCT: 2.5
-      MODEL_PATH: models/price_predictor.joblib
-      METADATA_PATH: models/model_metadata.json
+      MODEL_PATH: models/price_prediction_model.joblib
+      METADATA_PATH: models/price_prediction_metadata.json
     ports:
       - "8000:8000"
     volumes:
