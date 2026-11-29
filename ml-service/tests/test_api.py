@@ -85,3 +85,51 @@ class TestPredictPriceEndpoint:
         assert "message" in data
         assert data["predicted_price_7d"] is None
         assert data["recommendation"] is None
+
+
+class TestRealModelApiEndpoints:
+    """Integration tests calling FastAPI endpoints with the actual saved model loaded."""
+
+    @pytest.fixture(scope="class")
+    def real_client(self):
+        from app.predictor import PricePredictor
+        import app.main as main_module
+        # Re-initialize predictor with real disk file
+        main_module.predictor = PricePredictor()
+        return TestClient(main_module.app)
+
+    def test_health_with_real_model(self, real_client):
+        response = real_client.get("/health")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "UP"
+        assert data["model_loaded"] is True
+        assert data["model_name"] == "Random Forest Regressor"
+
+    def test_model_info_with_real_model(self, real_client):
+        response = real_client.get("/model-info")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["model_name"] == "Random Forest Regressor"
+        assert data["feature_count"] == 7
+        assert data["mae"] is not None
+
+    def test_predict_price_with_real_model_success(self, real_client):
+        payload = {
+            "product_id": 1,
+            "price_points": make_price_points(n=25, base_price=120000.0),
+        }
+        response = real_client.post("/predict-price", json=payload)
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "SUCCESS"
+        assert data["product_id"] == 1
+        assert data["current_price"] > 0
+        assert data["predicted_price_7d"] is not None and data["predicted_price_7d"] > 0
+        assert data["recommendation"] in ("BUY_NOW", "WAIT", "HOLD")
+        assert data["confidence_label"] in ("High", "Medium", "Low")
+        assert data["deal_quality"] in ("GOOD_DEAL", "NORMAL_PRICE", "EXPENSIVE")
+        assert data["model_name"] == "Random Forest Regressor"
+        assert data["model_version"] == "1.0"
+        assert data["data_points_used"] == 25
+

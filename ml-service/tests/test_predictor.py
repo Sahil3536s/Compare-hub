@@ -140,3 +140,43 @@ class TestDealQualityClassification:
         current = float(latest.get("current_price", 0))
         # current (60000) > avg_30d (≈50333) × 1.07 (≈53856) → EXPENSIVE
         assert current > avg_30d * 1.07
+
+
+class TestRealModelPrediction:
+    """Tests using the actual saved Random Forest model artifact on disk without mocks."""
+
+    def test_real_model_loaded_successfully(self):
+        from app.predictor import PricePredictor
+        predictor = PricePredictor()
+        assert predictor.is_loaded(), "Expected actual Random Forest model to load from disk"
+        assert predictor.model is not None
+        assert getattr(predictor.model, "n_features_in_", None) == 7
+
+    def test_real_model_prediction_success(self):
+        from app.predictor import PricePredictor
+        predictor = PricePredictor()
+        points = make_price_points(n=25, base_price=120000.0)
+        result = predictor.predict(product_id=1, price_points=points)
+
+        assert result.status == PredictionStatus.SUCCESS
+        assert result.product_id == 1
+        assert result.current_price > 0
+        assert result.predicted_price_7d is not None and result.predicted_price_7d > 0
+        assert result.predicted_change is not None
+        assert result.predicted_change_percent is not None
+        assert result.predicted_price_low <= result.predicted_price_high
+        assert result.recommendation in (Recommendation.BUY_NOW, Recommendation.WAIT, Recommendation.HOLD)
+        assert result.confidence_label in (ConfidenceLabel.HIGH, ConfidenceLabel.MEDIUM, ConfidenceLabel.LOW)
+        assert result.deal_quality in (DealQuality.GOOD_DEAL, DealQuality.NORMAL_PRICE, DealQuality.EXPENSIVE)
+        assert result.model_name == "Random Forest Regressor"
+        assert result.data_points_used == 25
+
+    def test_real_model_insufficient_data(self):
+        from app.predictor import PricePredictor
+        predictor = PricePredictor()
+        points = make_price_points(n=5, base_price=120000.0)
+        result = predictor.predict(product_id=2, price_points=points)
+        assert result.status == PredictionStatus.INSUFFICIENT_DATA
+        assert result.data_points_used == 5
+        assert result.predicted_price_7d is None
+

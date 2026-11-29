@@ -77,16 +77,52 @@ class TestBuildFeaturesFromPricePoints:
             for i in range(30)
         ]
         df = build_features_from_price_points(points)
-        # avg_7d for the last row should NOT be 99999 — it should include the spike price
-        # but not future prices beyond it
-        last_avg_7d = df["avg_price_7d"].iloc[-1]
+        last_avg_7d = df["7_day_average"].iloc[-1]
         assert last_avg_7d > 0
 
-    def test_std_price_7d_is_zero_for_constant_prices(self):
-        points = make_points(30, start_price=50000.0, step=0.0)
+    def test_exact_seven_features_and_ordering(self):
+        """Ensure FEATURE_COLUMNS contains exactly the 7 expected features in correct order."""
+        expected = [
+            "current_price",
+            "previous_price",
+            "7_day_average",
+            "price_change",
+            "price_change_percent",
+            "day_of_week",
+            "month",
+        ]
+        assert FEATURE_COLUMNS == expected
+        assert len(FEATURE_COLUMNS) == 7
+
+    def test_feature_calculations_precision(self):
+        """Test exact calculations of previous_price, 7_day_average, price_change, and price_change_percent."""
+        points = [
+            {"date": "2024-01-01", "price": 100.0},
+            {"date": "2024-01-02", "price": 110.0},
+            {"date": "2024-01-03", "price": 105.0},
+        ]
         df = build_features_from_price_points(points)
-        # With constant price, std should be 0 (or very close)
-        assert df["std_price_7d"].iloc[-1] == pytest.approx(0.0, abs=1.0)
+        assert len(df) == 3
+        
+        # Row 0 (initial): previous_price falls back to current_price, change=0
+        assert df["current_price"].iloc[0] == 100.0
+        assert df["previous_price"].iloc[0] == 100.0
+        assert df["price_change"].iloc[0] == 0.0
+        assert df["price_change_percent"].iloc[0] == 0.0
+        assert df["7_day_average"].iloc[0] == 100.0
+
+        # Row 1: previous=100.0, current=110.0, change=+10.0, pct=+10.0%
+        assert df["current_price"].iloc[1] == 110.0
+        assert df["previous_price"].iloc[1] == 100.0
+        assert df["price_change"].iloc[1] == 10.0
+        assert df["price_change_percent"].iloc[1] == 10.0
+        assert df["7_day_average"].iloc[1] == 105.0  # (100+110)/2
+
+        # Row 2: previous=110.0, current=105.0, change=-5.0, pct=-4.5455%
+        assert df["current_price"].iloc[2] == 105.0
+        assert df["previous_price"].iloc[2] == 110.0
+        assert df["price_change"].iloc[2] == -5.0
+        assert df["price_change_percent"].iloc[2] == pytest.approx(-4.5455, abs=0.01)
 
     def test_day_of_week_is_valid(self):
         points = make_points(30)
@@ -97,11 +133,6 @@ class TestBuildFeaturesFromPricePoints:
         points = make_points(30)
         df = build_features_from_price_points(points)
         assert df["month"].between(1, 12).all()
-
-    def test_number_of_price_changes_is_positive(self):
-        points = make_points(30, step=100.0)  # Price increases each day
-        df = build_features_from_price_points(points)
-        assert (df["number_of_price_changes"] >= 1).all()
 
     def test_feature_columns_have_no_inf_values(self):
         points = make_points(30)

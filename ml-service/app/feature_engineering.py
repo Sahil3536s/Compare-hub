@@ -13,63 +13,37 @@ from typing import List, Dict, Any
 # IMPORTANT: this order must remain stable between training and prediction.
 FEATURE_COLUMNS = [
     "current_price",
-    "avg_price_3d",
-    "avg_price_7d",
-    "avg_price_14d",
-    "avg_price_30d",
-    "min_price_7d",
-    "min_price_30d",
-    "max_price_7d",
-    "max_price_30d",
-    "median_price_7d",
-    "median_price_30d",
-    "std_price_7d",
-    "std_price_30d",
-    "price_change_1d",
-    "price_change_7d",
-    "percentage_change_7d",
-    "rolling_trend",
+    "previous_price",
+    "7_day_average",
+    "price_change",
+    "price_change_percent",
     "day_of_week",
-    "day_of_month",
     "month",
-    "number_of_price_changes",
 ]
-
-
-def _rolling_slope(series: pd.Series, window: int = 7) -> pd.Series:
-    """
-    Compute the linear slope of a rolling window using numpy polyfit.
-    Represents the short-term price trend direction.
-    """
-    slopes = []
-    for i in range(len(series)):
-        start = max(0, i - window + 1)
-        y = series.iloc[start : i + 1].values
-        if len(y) < 2:
-            slopes.append(0.0)
-        else:
-            x = np.arange(len(y), dtype=float)
-            try:
-                slope = float(np.polyfit(x, y, 1)[0])
-            except (np.linalg.LinAlgError, ValueError):
-                slope = 0.0
-            slopes.append(slope)
-    return pd.Series(slopes, index=series.index)
 
 
 def build_features_from_price_points(
     price_points: List[Dict[str, Any]]
 ) -> pd.DataFrame:
     """
-    Convert a list of {date, price} dicts into a feature DataFrame.
+    Convert a list of {date, price} dicts into a feature DataFrame with exactly
+    the 7 features required by the trained model (plus 30d rolling stats for deal quality).
 
     Steps:
       1. Parse dates and prices.
       2. Remove invalid/negative prices.
       3. Sort chronologically.
       4. Resample to daily frequency (last price per day, forward-fill gaps).
-      5. Compute rolling statistics — all lookback-only (no future leakage).
-      6. Return a DataFrame indexed by date with FEATURE_COLUMNS available.
+      5. Compute 7 features strictly from past observations (no future leakage):
+         - current_price: Price at observation time t
+         - previous_price: Price at observation time t-1 (falls back to current_price for day 0)
+         - 7_day_average: Rolling 7-day mean of current_price [t-6 to t]
+         - price_change: current_price - previous_price
+         - price_change_percent: ((current_price - previous_price) / previous_price) * 100.0
+         - day_of_week: 0=Monday ... 6=Sunday
+         - month: 1=Jan ... 12=Dec
+      6. Compute rolling 30d statistics (avg_price_30d, min_price_30d) for deal quality.
+      7. Return a DataFrame indexed by date with FEATURE_COLUMNS available.
 
     Args:
         price_points: List of dicts with at least {"date": str, "price": float}.
@@ -82,6 +56,9 @@ def build_features_from_price_points(
         return pd.DataFrame()
 
     df = pd.DataFrame(price_points)
+    if "date" not in df.columns or "price" not in df.columns:
+        return pd.DataFrame()
+
     df["date"] = pd.to_datetime(df["date"], errors="coerce")
     df["price"] = pd.to_numeric(df["price"], errors="coerce")
 
@@ -102,48 +79,34 @@ def build_features_from_price_points(
         return pd.DataFrame()
 
     result = pd.DataFrame(index=price_series.index)
-    result["current_price"] = price_series
+    result["current_price"] = price_series.round(2)
 
-    # Rolling averages
-    result["avg_price_3d"] = price_series.rolling(3, min_periods=1).mean()
-    result["avg_price_7d"] = price_series.rolling(7, min_periods=1).mean()
-    result["avg_price_14d"] = price_series.rolling(14, min_periods=1).mean()
-    result["avg_price_30d"] = price_series.rolling(30, min_periods=1).mean()
+    # 1. previous_price: Price at observation time t-1 (fallback to current_price)
+    result["previous_price"] = result["current_price"].shift(1).fillna(result["current_price"]).round(2)
 
-    # Rolling min / max
-    result["min_price_7d"] = price_series.rolling(7, min_periods=1).min()
-    result["min_price_30d"] = price_series.rolling(30, min_periods=1).min()
-    result["max_price_7d"] = price_series.rolling(7, min_periods=1).max()
-    result["max_price_30d"] = price_series.rolling(30, min_periods=1).max()
+    # 2. 7_day_average: Rolling mean of past 7 days up to day t
+    result["7_day_average"] = result["current_price"].rolling(7, min_periods=1).mean().round(2)
 
-    # Rolling median
-    result["median_price_7d"] = price_series.rolling(7, min_periods=1).median()
-    result["median_price_30d"] = price_series.rolling(30, min_periods=1).median()
+    # 3. price_change: Absolute price difference from previous price
+    result["price_change"] = (result["current_price"] - result["previous_price"]).round(2)
 
-    # Rolling standard deviation (min_periods=2 to avoid single-value std=NaN)
-    result["std_price_7d"] = price_series.rolling(7, min_periods=2).std().fillna(0.0)
-    result["std_price_30d"] = price_series.rolling(30, min_periods=2).std().fillna(0.0)
+    # 4. price_change_percent: Relative percentage change from previous price
+    prev_p = result["previous_price"].values
+    curr_p = result["current_price"].values
+    pct = np.where(prev_p > 0, ((curr_p - prev_p) / prev_p) * 100.0, 0.0)
+    result["price_change_percent"] = np.round(pct, 4)
 
-    # Price changes (absolute and percentage)
-    result["price_change_1d"] = price_series.diff(1).fillna(0.0)
-    result["price_change_7d"] = price_series.diff(7).fillna(0.0)
-    result["percentage_change_7d"] = (price_series.pct_change(7).fillna(0.0) * 100.0)
-
-    # Rolling trend (linear slope over last 7 days)
-    result["rolling_trend"] = _rolling_slope(price_series, window=7)
-
-    # Date-based features
+    # 5. Calendar context features (cyclical time indicators)
     result["day_of_week"] = result.index.dayofweek.astype(float)
-    result["day_of_month"] = result.index.day.astype(float)
     result["month"] = result.index.month.astype(float)
 
-    # Number of unique price values in the last 30 days (volatility proxy)
-    result["number_of_price_changes"] = price_series.rolling(30, min_periods=1).apply(
-        lambda x: float(len(np.unique(np.round(x, 2)))), raw=True
-    )
+    # Rolling 30d stats used by predictor for statistical deal quality
+    result["avg_price_30d"] = result["current_price"].rolling(30, min_periods=1).mean().round(2)
+    result["min_price_30d"] = result["current_price"].rolling(30, min_periods=1).min().round(2)
 
     result = result.reset_index().rename(columns={"index": "date", "date": "date"})
-    # Ensure all expected columns exist (fill missing with 0)
+
+    # Ensure all expected feature columns exist (fill missing with 0.0)
     for col in FEATURE_COLUMNS:
         if col not in result.columns:
             result[col] = 0.0

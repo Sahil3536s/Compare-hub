@@ -144,8 +144,18 @@ class PricePredictor:
 
             X = np.array([x_vec])
 
+            # Validate feature dimensions before prediction
+            expected_features = getattr(self.model, "n_features_in_", len(FEATURE_COLUMNS))
+            if X.shape[1] != expected_features:
+                logger.error("Feature dimension mismatch: X has %d features, but model expects %d", X.shape[1], expected_features)
+                return PredictionResponse(
+                    status=PredictionStatus.ERROR,
+                    product_id=product_id,
+                    message=f"Feature dimension mismatch: generated {X.shape[1]} features, but model expects {expected_features}.",
+                )
+
             # 5. Predict — with uncertainty estimation
-            model_name = self.metadata.get("model_name", "Unknown")
+            model_name = self.metadata.get("model_name") or self.metadata.get("selected_model", "Unknown")
 
             if hasattr(self.model, "estimators_"):  # Random Forest
                 tree_preds = np.array(
@@ -168,7 +178,8 @@ class PricePredictor:
             else:  # Linear Regression or other sklearn estimator
                 predicted_price = float(self.model.predict(X)[0])
                 # Use MAE from training metadata as uncertainty proxy
-                mae = float(self.metadata.get("mae", current_price * 0.05))
+                eval_metrics = self.metadata.get("evaluation_metrics", {})
+                mae = float(self.metadata.get("mae") or eval_metrics.get("test_mae") or (current_price * 0.05))
                 predicted_low = max(0.0, predicted_price - mae)
                 predicted_high = predicted_price + mae
                 confidence = ConfidenceLabel.MEDIUM
