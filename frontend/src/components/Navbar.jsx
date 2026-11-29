@@ -166,6 +166,16 @@ export const Navbar = () => {
       ),
     },
     {
+      name: 'Trains',
+      path: ROUTES.TRAINS,
+      match: () => location.pathname.startsWith(ROUTES.TRAINS),
+      icon: (
+        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 15a3 3 0 003 3h10a3 3 0 003-3V6a3 3 0 00-3-3H7a3 3 0 00-3 3v9zm0 0l-2 3m18-3l2 3M7 7h10M8 14h.01M16 14h.01" />
+        </svg>
+      ),
+    },
+    {
       name: 'Rides',
       path: ROUTES.RIDES,
       match: () => location.pathname.startsWith(ROUTES.RIDES),

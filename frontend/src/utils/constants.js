@@ -11,6 +11,7 @@ export const ROUTES = {
   BUDGET: '/budget',
   DECISION_ENGINE: '/decision-engine',
   FLIGHTS: '/flights',
+  TRAINS: '/trains',
   RIDES: '/rides',
   ALERTS: '/alerts',
   SAVED: '/saved',
