@@ -133,24 +133,38 @@ public class PriceHistoryServiceImpl implements PriceHistoryService {
                     .findByProductIdOrderByRecordedAtAsc(productId);
         }
 
+        List<ProductPriceHistory> verifiedHistory = history.stream()
+                .filter(this::isUsableHistoryRecord)
+                .collect(Collectors.toList());
+
         List<PricePointDto> pricePoints = new ArrayList<>();
         DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneId.systemDefault());
 
-        if (!history.isEmpty()) {
-            pricePoints = history.stream()
+        if (!verifiedHistory.isEmpty()) {
+            pricePoints = verifiedHistory.stream()
                     .map(h -> PricePointDto.builder()
                             .date(formatter.format(h.getRecordedAt()))
                             .price(h.getPrice())
                             .merchant(h.getMerchant())
                             .recordedAt(h.getRecordedAt())
+                            .dataSource(h.getDataSource())
+                            .provenance(h.getProvenance())
+                            .isLive(h.getIsLive())
                             .build())
                     .collect(Collectors.toList());
         } else {
+            BigDecimal verifiedCurrent = product.getOffers() != null
+                    ? product.getOffers().stream()
+                        .filter(com.comparehub.service.OfferVerificationPolicy::isVerifiedOrStaleOffer)
+                        .map(com.comparehub.model.MerchantOffer::getPrice)
+                        .min(BigDecimal::compareTo)
+                        .orElse(BigDecimal.ZERO)
+                    : BigDecimal.ZERO;
             return ProductPriceHistoryResponseDto.builder()
                     .productId(productId)
                     .productName(product.getName())
                     .period(sanitizedPeriod)
-                    .currentPrice(product.getOffers() != null && !product.getOffers().isEmpty() ? product.getOffers().get(0).getPrice() : BigDecimal.ZERO)
+                    .currentPrice(verifiedCurrent)
                     .lowestPrice(BigDecimal.ZERO)
                     .highestPrice(BigDecimal.ZERO)
                     .averagePrice(BigDecimal.ZERO)
@@ -280,7 +294,7 @@ public class PriceHistoryServiceImpl implements PriceHistoryService {
         List<ProductPriceHistory> validObservations = new ArrayList<>();
         ProductPriceHistory lastRecorded = null;
         for (ProductPriceHistory record : history) {
-            if (record.getPrice() == null || record.getPrice().compareTo(BigDecimal.ZERO) <= 0) {
+            if (!isUsableHistoryRecord(record) || record.getPrice() == null || record.getPrice().compareTo(BigDecimal.ZERO) <= 0) {
                 continue;
             }
             if (lastRecorded == null) {
@@ -300,23 +314,13 @@ public class PriceHistoryServiceImpl implements PriceHistoryService {
 
         // Minimum Rule: Fewer than 3 valid historical observations => INSUFFICIENT_DATA
         if (validObservations.size() < 3) {
-            List<BigDecimal> sparsePrices = validObservations.stream()
-                    .map(ProductPriceHistory::getPrice)
-                    .sorted()
-                    .collect(Collectors.toList());
-            BigDecimal min = !sparsePrices.isEmpty() ? sparsePrices.get(0) : null;
-            BigDecimal max = !sparsePrices.isEmpty() ? sparsePrices.get(sparsePrices.size() - 1) : null;
-            BigDecimal avg = !sparsePrices.isEmpty()
-                    ? sparsePrices.stream().reduce(BigDecimal.ZERO, BigDecimal::add).divide(BigDecimal.valueOf(sparsePrices.size()), 2, RoundingMode.HALF_UP)
-                    : null;
-
             return com.comparehub.dto.PriceMeterDto.builder()
                     .classification("INSUFFICIENT_DATA")
                     .classificationLabel("Not enough price history yet")
-                    .currentPrice(currentPrice != null ? currentPrice : (!sparsePrices.isEmpty() ? sparsePrices.get(sparsePrices.size() - 1) : null))
-                    .historicalMinimum(min)
-                    .historicalMaximum(max)
-                    .historicalAverage(avg)
+                    .currentPrice(currentPrice)
+                    .historicalMinimum(null)
+                    .historicalMaximum(null)
+                    .historicalAverage(null)
                     .period(sanitizedPeriod)
                     .observationsCount(validObservations.size())
                     .score(null)
@@ -415,5 +419,22 @@ public class PriceHistoryServiceImpl implements PriceHistoryService {
                 .observationsCount(prices.size())
                 .hasSufficientData(true)
                 .build();
+    }
+
+    private boolean isUsableHistoryRecord(ProductPriceHistory record) {
+        if (record == null) return false;
+        if ("DEMO".equalsIgnoreCase(record.getDataSource())
+                || "DEMO".equalsIgnoreCase(record.getProvenance())
+                || "DEMO_DATA".equalsIgnoreCase(record.getProvenance())) {
+            return false;
+        }
+        String merchant = record.getMerchant();
+        if (merchant != null) {
+            String lower = merchant.trim().toLowerCase(Locale.ROOT);
+            if (lower.contains("opencommerce") || lower.contains("demo catalog") || lower.contains("dummyjson")) {
+                return false;
+            }
+        }
+        return true;
     }
 }

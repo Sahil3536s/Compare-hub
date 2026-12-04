@@ -275,6 +275,39 @@ npm run build
 
 ---
 
+## 📱 Smartphones Category & Catalogue Synchronization
+
+### Accessing Smartphones
+- **Frontend UI**: Open http://localhost:3000/smartphones (or click **Smartphones** in the navigation bar / homepage categories).
+- **Backend API**:
+  - GET /api/smartphones — Search, dynamic facets, specification filters, price filters, sorting, and pagination.
+  - GET /api/smartphones/compare?ids=1,2,3 — Side-by-side comparison of 2–4 smartphones.
+  - GET /api/smartphones/recommendations — Budget & hardware-based recommendations with explanations.
+  - GET /api/smartphones/sources — Live status of configured catalogue sources.
+  - POST /api/smartphones/catalogue/sync?q=<query>&limit=<n> — Idempotent sync from configured sources.
+
+### Catalogue Data Sources
+1. **Wikidata SPARQL (WIKIDATA)**:
+   - Enabled by default (pp.catalogue.wikidata.enabled=true).
+   - Uses the public Wikidata SPARQL endpoint (https://query.wikidata.org/sparql) under the **CC0 1.0 Public Domain** license. No API key is required.
+   - Records are deduplicated idempotently using (product_source, source_product_id) and strict canonical keys (canonical_key). Catalogue-only smartphones work without merchant_offers.
+2. **TechSpecs API (TECHSPECS)** *(Optional, Credential-Gated)*:
+   - Integration boundary for TechSpecs API v5 (https://api.techspecs.io/v5).
+   - Inactive until TECHSPECS_API_KEY is provided in the environment.
+
+### Inspecting Flyway Migrations
+Flyway migrations (V1 through V11, including V11__smartphone_catalogue_specs.sql) run automatically on backend startup. To inspect applied migrations in Docker PostgreSQL:
+`powershell
+docker compose exec -T postgres psql -U postgres -d comparehub -c "SELECT installed_rank, version, description, success FROM flyway_schema_history ORDER BY installed_rank;"
+`
+
+### Running Tests
+- **Backend**: cd backend; .\mvnw.cmd test
+- **Frontend**: cd frontend; npm run test:run
+- **Frontend Production Build**: cd frontend; npm run build
+
+---
+
 ## 📄 License
 
 This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.

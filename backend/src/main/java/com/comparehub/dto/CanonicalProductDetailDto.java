@@ -35,6 +35,8 @@ public class CanonicalProductDetailDto {
 
     // Attributes / Specifications (generic and flexible)
     private ProductAttributesDto structuredAttributes;
+    private SmartphoneSpecDto smartphoneSpecs;
+    private LaptopSpecDto laptopSpecs;
     @Builder.Default
     private Map<String, String> specifications = new LinkedHashMap<>();
 

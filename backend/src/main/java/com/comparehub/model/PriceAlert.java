@@ -43,6 +43,44 @@ public class PriceAlert {
     @Builder.Default
     private Boolean active = true;
 
+    @Column(name = "alert_status", nullable = false, length = 30)
+    @Builder.Default
+    private String alertStatus = "ACTIVE";
+
+    @Column(name = "preferred_merchant", length = 100)
+    private String preferredMerchant;
+
+    @Column(name = "last_checked_at")
+    private Instant lastCheckedAt;
+
+    @Column(name = "last_checked_price", precision = 12, scale = 2)
+    private BigDecimal lastCheckedPrice;
+
+    @Column(name = "triggered_at")
+    private Instant triggeredAt;
+
+    @Column(name = "triggered_price", precision = 12, scale = 2)
+    private BigDecimal triggeredPrice;
+
+    @Column(name = "triggered_merchant", length = 100)
+    private String triggeredMerchant;
+
+    @Column(name = "triggered_product_url", length = 2000)
+    private String triggeredProductUrl;
+
+    @Column(name = "last_notified_price", precision = 12, scale = 2)
+    private BigDecimal lastNotifiedPrice;
+
+    @Column(name = "last_notified_at")
+    private Instant lastNotifiedAt;
+
+    @Column(name = "notification_status", nullable = false, length = 40)
+    @Builder.Default
+    private String notificationStatus = "PENDING";
+
+    @Column(name = "notification_error", length = 500)
+    private String notificationError;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     @Builder.Default
     private Instant createdAt = Instant.now();
@@ -54,6 +92,12 @@ public class PriceAlert {
         }
         if (active == null) {
             active = true;
+        }
+        if (alertStatus == null || alertStatus.isBlank()) {
+            alertStatus = Boolean.TRUE.equals(active) ? "ACTIVE" : "PAUSED";
+        }
+        if (notificationStatus == null || notificationStatus.isBlank()) {
+            notificationStatus = "PENDING";
         }
     }
 }

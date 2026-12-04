@@ -376,14 +376,14 @@ export const HomePage = () => {
           </h2>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5 sm:gap-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6">
           
           {/* Card 1: Shopping */}
           <div
-            onClick={() => navigate(ROUTES.SHOPPING)}
+            onClick={() => navigate(ROUTES.COMPARE)}
             role="button"
             tabIndex={0}
-            onKeyDown={(e) => e.key === 'Enter' && navigate(ROUTES.SHOPPING)}
+            onKeyDown={(e) => e.key === 'Enter' && navigate(ROUTES.COMPARE)}
             className="group bg-white rounded-3xl border border-slate-200/90 p-6 sm:p-8 shadow-xs hover:shadow-xl hover:border-indigo-300 transition-all duration-200 cursor-pointer flex flex-col justify-between"
           >
             <div>
@@ -399,6 +399,60 @@ export const HomePage = () => {
             </div>
             <div className="inline-flex items-center text-xs sm:text-sm font-bold text-indigo-600 group-hover:gap-2 gap-1.5 transition-all">
               <span>Compare Products</span>
+              <svg className="w-4 h-4 shrink-0 transition-transform group-hover:translate-x-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" />
+              </svg>
+            </div>
+          </div>
+
+          {/* Card 2: Smartphones */}
+          <div
+            onClick={() => navigate(ROUTES.SMARTPHONES)}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => e.key === 'Enter' && navigate(ROUTES.SMARTPHONES)}
+            className="group bg-white rounded-3xl border border-slate-200/90 p-6 sm:p-8 shadow-xs hover:shadow-xl hover:border-indigo-300 transition-all duration-200 cursor-pointer flex flex-col justify-between"
+          >
+            <div>
+              <div className="w-12 h-12 rounded-2xl bg-violet-50 text-violet-600 flex items-center justify-center text-2xl font-bold mb-5 group-hover:scale-105 transition-transform">
+                📱
+              </div>
+              <h3 className="text-xl font-bold text-slate-900 group-hover:text-indigo-600 transition mb-2">
+                Smartphones
+              </h3>
+              <p className="text-slate-500 text-xs sm:text-sm leading-relaxed mb-6">
+                Explore smartphone specs, filter by RAM, storage, display &amp; battery, and compare models side-by-side.
+              </p>
+            </div>
+            <div className="inline-flex items-center text-xs sm:text-sm font-bold text-indigo-600 group-hover:gap-2 gap-1.5 transition-all">
+              <span>Explore Smartphones</span>
+              <svg className="w-4 h-4 shrink-0 transition-transform group-hover:translate-x-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" />
+              </svg>
+            </div>
+          </div>
+
+          {/* Card 3: Laptops */}
+          <div
+            onClick={() => navigate(ROUTES.LAPTOPS)}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => e.key === 'Enter' && navigate(ROUTES.LAPTOPS)}
+            className="group bg-white rounded-3xl border border-slate-200/90 p-6 sm:p-8 shadow-xs hover:shadow-xl hover:border-indigo-300 transition-all duration-200 cursor-pointer flex flex-col justify-between"
+          >
+            <div>
+              <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center text-2xl font-bold mb-5 group-hover:scale-105 transition-transform">
+                💻
+              </div>
+              <h3 className="text-xl font-bold text-slate-900 group-hover:text-indigo-600 transition mb-2">
+                Laptops
+              </h3>
+              <p className="text-slate-500 text-xs sm:text-sm leading-relaxed mb-6">
+                Compare laptop processors, GPUs, RAM, displays &amp; battery specs, and explore verified offers.
+              </p>
+            </div>
+            <div className="inline-flex items-center text-xs sm:text-sm font-bold text-indigo-600 group-hover:gap-2 gap-1.5 transition-all">
+              <span>Explore Laptops</span>
               <svg className="w-4 h-4 shrink-0 transition-transform group-hover:translate-x-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" />
               </svg>

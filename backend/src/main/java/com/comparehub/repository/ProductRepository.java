@@ -37,4 +37,19 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
             countQuery = "SELECT count(p) FROM Product p WHERE LOWER(p.category) = LOWER(:category)"
     )
     Page<Product> findByCategoryWithOffers(@Param("category") String category, Pageable pageable);
+
+    @Query("SELECT DISTINCT p FROM Product p LEFT JOIN FETCH p.smartphoneSpec LEFT JOIN FETCH p.offers WHERE LOWER(p.category) = LOWER('Smartphones')")
+    List<Product> findAllSmartphonesWithSpecsAndOffers();
+
+    @Query("SELECT DISTINCT p FROM Product p LEFT JOIN FETCH p.laptopSpec LEFT JOIN FETCH p.offers WHERE LOWER(p.category) IN ('laptops', 'laptops & computers')")
+    List<Product> findAllLaptopsWithSpecsAndOffers();
+
+    @Query("SELECT DISTINCT p FROM Product p LEFT JOIN FETCH p.smartphoneSpec LEFT JOIN FETCH p.laptopSpec LEFT JOIN FETCH p.offers WHERE p.id = :id")
+    Optional<Product> findByIdWithSpecsAndOffers(@Param("id") Long id);
+
+    @Query("SELECT DISTINCT p FROM Product p LEFT JOIN FETCH p.smartphoneSpec LEFT JOIN FETCH p.offers WHERE p.id IN :ids")
+    List<Product> findAllByIdInWithSpecsAndOffers(@Param("ids") List<Long> ids);
+
+    @Query("SELECT DISTINCT p FROM Product p LEFT JOIN FETCH p.laptopSpec LEFT JOIN FETCH p.offers WHERE p.id IN :ids")
+    List<Product> findAllByIdInWithLaptopSpecsAndOffers(@Param("ids") List<Long> ids);
 }

@@ -1,7 +1,7 @@
 import apiClient from './api';
 
 /**
- * Get all active price alerts for the authenticated user.
+ * Get all price alerts for the authenticated user.
  * Calls: GET /api/alerts
  */
 export const getPriceAlerts = async () => {
@@ -10,9 +10,37 @@ export const getPriceAlerts = async () => {
 };
 
 /**
+ * Fetch automated price-monitoring status (live retailer availability, scheduler, email readiness).
+ * Calls: GET /api/alerts/monitor-status
+ */
+export const getAlertMonitorStatus = async () => {
+  const response = await apiClient.get('/alerts/monitor-status');
+  return response.data;
+};
+
+/**
+ * Update notification consent preferences for the authenticated user.
+ * Calls: PATCH /api/alerts/preferences
+ */
+export const updateAlertNotificationPreferences = async ({ emailAlertsConsent, pushAlertsConsent }) => {
+  const response = await apiClient.patch('/alerts/preferences', null, {
+    params: { emailAlertsConsent, pushAlertsConsent },
+  });
+  return response.data;
+};
+
+/**
+ * Trigger an immediate monitoring evaluation cycle.
+ * Calls: POST /api/alerts/check-now
+ */
+export const runAlertCheckNow = async () => {
+  const response = await apiClient.post('/alerts/check-now');
+  return response.data;
+};
+
+/**
  * Create a new price alert for a product.
  * Calls: POST /api/alerts
- * @param {Object} alertData - { productId, productName, targetPrice, merchant }
  */
 export const createPriceAlert = async ({ productId, productName, targetPrice, merchant }) => {
   const response = await apiClient.post('/alerts', {
@@ -47,6 +75,9 @@ export const deletePriceAlert = async (alertId) => {
 
 export default {
   getPriceAlerts,
+  getAlertMonitorStatus,
+  updateAlertNotificationPreferences,
+  runAlertCheckNow,
   createPriceAlert,
   togglePriceAlertStatus,
   deletePriceAlert,

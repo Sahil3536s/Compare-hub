@@ -19,11 +19,21 @@ import EmptyState from '../components/EmptyState';
 import PersonalizedRankingToolbar from '../components/PersonalizedRankingToolbar';
 import { saveProduct } from '../services/savedService';
 import { recordSearchHistory } from '../services/historyService';
+import SmartphonesPage from './SmartphonesPage';
+import LaptopsPage from './LaptopsPage';
 
 
 export const ShoppingPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialQuery = searchParams.get('q') || '';
+  const urlCat = (searchParams.get('category') || '').toLowerCase();
+  const activeCompareTab = urlCat === 'smartphones' ? 'smartphones' : (urlCat === 'laptops' ? 'laptops' : 'all');
+  const handleCompareTabChange = (tab) => {
+    if (tab === activeCompareTab) return;
+    const next = new URLSearchParams();
+    if (tab !== 'all') { next.set('category', tab); }
+    setSearchParams(next);
+  };
 
   const [query, setQuery] = useState(initialQuery);
   const [selectedCategory, setSelectedCategory] = useState('All Categories');
@@ -350,6 +360,38 @@ export const ShoppingPage = () => {
 
   return (
     <div className="space-y-6 sm:space-y-8 pb-16 min-w-0">
+      {/* Compare Category Tabs */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-2 shadow-2xs flex flex-wrap items-center gap-2" role="tablist" aria-label="Compare Categories">
+        {[
+          { id: 'all', label: 'All Products', icon: '🛍️' },
+          { id: 'smartphones', label: 'Smartphones', icon: '📱' },
+          { id: 'laptops', label: 'Laptops', icon: '💻' },
+        ].map((tab) => {
+          const isActive = activeCompareTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => handleCompareTabChange(tab.id)}
+              className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition flex items-center gap-2 cursor-pointer ${
+                isActive
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              <span>{tab.icon}</span>
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {activeCompareTab === 'smartphones' && <SmartphonesPage />}
+      {activeCompareTab === 'laptops' && <LaptopsPage />}
+      {activeCompareTab === 'all' && (
+      <>
       {/* Search Header Banner */}
       <div className="bg-gradient-to-r from-indigo-900 via-indigo-800 to-slate-900 rounded-3xl p-6 sm:p-10 text-white shadow-xl">
         <div className="max-w-3xl space-y-4">
@@ -709,6 +751,7 @@ export const ShoppingPage = () => {
       <ProductComparisonModal isOpen={comparisonModalOpen} onClose={() => setComparisonModalOpen(false)} selectedOffer={selectedOfferForComparison} allOffers={offers} onSetPriceAlert={handleOpenPriceAlert} />
       <PriceAlertModal isOpen={priceAlertModalOpen} onClose={() => setPriceAlertModalOpen(false)} product={selectedOfferForAlert} onOpenAuthModal={() => setAuthModalOpen(true)} />
       <AuthModal isOpen={authModalOpen} onClose={() => setAuthModalOpen(false)} />
+      </>)}
     </div>
   );
 };

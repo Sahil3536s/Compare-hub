@@ -5,7 +5,10 @@ export const APP_TAGLINE = 'Universal Comparison Platform';
 
 export const ROUTES = {
   HOME: '/',
+  COMPARE: '/compare',
   SHOPPING: '/shopping',
+  SMARTPHONES: '/smartphones',
+  LAPTOPS: '/laptops',
   SMART_CART: '/smart-cart',
   SMART_JOURNEY: '/smart-journey',
   BUDGET: '/budget',
@@ -13,6 +16,8 @@ export const ROUTES = {
   FLIGHTS: '/flights',
   RIDES: '/rides',
   ALERTS: '/alerts',
+  SETTINGS: '/settings',
+  VERIFY_EMAIL: '/verify-email',
   SAVED: '/saved',
   DASHBOARD: '/dashboard',
   SAVINGS: '/savings',

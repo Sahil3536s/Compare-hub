@@ -64,6 +64,23 @@ public class MerchantOffer {
     @Builder.Default
     private Instant lastUpdated = Instant.now();
 
+    @Size(max = 60)
+    @Column(name = "data_source", nullable = false, length = 60)
+    @Builder.Default
+    private String dataSource = "UNVERIFIED";
+
+    @Size(max = 40)
+    @Column(name = "verification_status", nullable = false, length = 40)
+    @Builder.Default
+    private String verificationStatus = "UNVERIFIED";
+
+    @Column(name = "is_verified", nullable = false)
+    @Builder.Default
+    private Boolean isVerified = false;
+
+    @Column(name = "last_verified_at")
+    private Instant lastVerifiedAt;
+
     @PrePersist
     @PreUpdate
     protected void onPersistOrUpdate() {

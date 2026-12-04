@@ -40,6 +40,34 @@ public class User {
     @Column(name = "password_hash", nullable = false, length = 255)
     private String passwordHash;
 
+    @Column(name = "email_verified", nullable = false)
+    @Builder.Default
+    private Boolean emailVerified = false;
+
+    @Column(name = "email_verified_at")
+    private Instant emailVerifiedAt;
+
+    @Column(name = "last_verification_sent_at")
+    private Instant lastVerificationSentAt;
+
+    @Column(name = "verification_send_count_hour", nullable = false)
+    @Builder.Default
+    private Integer verificationSendCountHour = 0;
+
+    @Column(name = "verification_window_start")
+    private Instant verificationWindowStart;
+
+    @Column(name = "unsubscribe_token_hash", length = 64)
+    private String unsubscribeTokenHash;
+
+    @Column(name = "email_alerts_consent", nullable = false)
+    @Builder.Default
+    private Boolean emailAlertsConsent = false;
+
+    @Column(name = "push_alerts_consent", nullable = false)
+    @Builder.Default
+    private Boolean pushAlertsConsent = false;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     @Builder.Default
     private Instant createdAt = Instant.now();

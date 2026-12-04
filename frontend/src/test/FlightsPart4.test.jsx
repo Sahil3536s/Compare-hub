@@ -221,8 +221,10 @@ describe('Part 4: Flights Comparison Engine', () => {
       const depInput = screen.getByLabelText(/Departure Date/i);
       const retInput = screen.getByLabelText(/Return Date/i);
 
-      fireEvent.change(depInput, { target: { value: '2026-10-15' } });
-      fireEvent.change(retInput, { target: { value: '2026-10-10' } });
+      const depDate = new Date(Date.now() + 10 * 86400000).toISOString().split('T')[0];
+      const retDate = new Date(Date.now() + 5 * 86400000).toISOString().split('T')[0];
+      fireEvent.change(depInput, { target: { value: depDate } });
+      fireEvent.change(retInput, { target: { value: retDate } });
 
       fireEvent.click(screen.getByRole('button', { name: /Search Flights/i }));
 

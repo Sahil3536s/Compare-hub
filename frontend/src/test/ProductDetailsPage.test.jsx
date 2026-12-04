@@ -1,9 +1,10 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import CanonicalProductCard from '../components/shopping/CanonicalProductCard';
 import ProductDetailsPage from '../pages/ProductDetailsPage';
+import { createPriceAlert } from '../services/alertService';
 import * as productService from '../services/productService';
 
 vi.mock('../services/productService');
@@ -282,5 +283,151 @@ describe('ProductDetailsPage Component', () => {
       expect(screen.getByText('Insufficient data')).toBeInTheDocument();
     });
     expect(screen.getAllByText('Not enough price history yet').length).toBeGreaterThan(0);
+    expect(screen.getByText('Not enough verified price history yet')).toBeInTheDocument();
+    expect(screen.queryByText('Poor buying time')).not.toBeInTheDocument();
+    expect(screen.queryByText('Historical Price Stats')).not.toBeInTheDocument();
+  });
+
+  it('shows honest empty state, hides Buy on Stores, and rejects unreliable stock image when no verified offers exist', async () => {
+    productService.getProductDetails.mockResolvedValue({
+      ...mockDetail,
+      imageUrl: 'https://images.unsplash.com/photo-1610945265064-0e34e5519bbf?w=600',
+      currentLowestPrice: null,
+      bestCurrentPrice: null,
+      cheapestMerchant: null,
+      offers: [],
+      merchantOffers: [],
+      priceMeter: {
+        status: 'INSUFFICIENT_DATA',
+        hasSufficientData: false,
+        score: null,
+        classificationLabel: 'Not enough price history yet',
+      },
+      priceHistory: { productId: 101, period: '90D', pricePoints: [] },
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/products/101']}>
+        <Routes>
+          <Route path="/products/:productId" element={<ProductDetailsPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('No verified retailer offers')).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/Available on/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Buy on/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Explore retailer websites/i })).toHaveAttribute('href', '#compare-prices');
+    expect(screen.queryByText('₹0')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Samsung Galaxy S24 Ultra 256GB placeholder')).toBeInTheDocument();
+  });
+
+  it('renders single verified offer with actual retailer Buy button and fallback on image error', async () => {
+    productService.getProductDetails.mockResolvedValue({
+      ...mockDetail,
+      imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/S24Ultra.png',
+      offers: [
+        {
+          id: 1,
+          merchant: 'Amazon',
+          price: 119999,
+          productUrl: 'https://www.amazon.in/dp/B0CS5X828N',
+          live: true,
+          dataSource: 'VERIFIED_LIVE',
+          inStock: true,
+        },
+      ],
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/products/101']}>
+        <Routes>
+          <Route path="/products/:productId" element={<ProductDetailsPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Available on Amazon')).toBeInTheDocument();
+    });
+    expect(screen.getByText('1 Verified Offer')).toBeInTheDocument();
+    const buyBtn = screen.getByRole('link', { name: /Buy on Amazon · ₹1,19,999/i });
+    expect(buyBtn).toHaveAttribute('href', 'https://www.amazon.in/dp/B0CS5X828N');
+
+    const heroImg = screen.getByRole('img', { name: 'Samsung Galaxy S24 Ultra 256GB' });
+    fireEvent.error(heroImg);
+    expect(screen.getByLabelText('Samsung Galaxy S24 Ultra 256GB placeholder')).toBeInTheDocument();
+  });
+
+  it('renders stale offer with clear Last Known Price and Stale labels', async () => {
+    productService.getProductDetails.mockResolvedValue({
+      ...mockDetail,
+      offers: [
+        {
+          id: 9,
+          merchant: 'Flipkart',
+          price: 124999,
+          productUrl: 'https://www.flipkart.com/s24/p/itm999',
+          live: false,
+          dataSource: 'STALE',
+          inStock: true,
+        },
+      ],
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/products/101']}>
+        <Routes>
+          <Route path="/products/:productId" element={<ProductDetailsPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Last recorded on Flipkart (Stale)')).toBeInTheDocument();
+    });
+    expect(screen.getByText(/Last Known Price \(Flipkart\)/i)).toBeInTheDocument();
+    expect(screen.getByText('Last known price')).toBeInTheDocument();
+    expect(screen.queryByText(/Available on Flipkart/i)).not.toBeInTheDocument();
+  });
+
+  it('opens Price Alert modal with honest monitoring notice and saves target price', async () => {
+    productService.getProductDetails.mockResolvedValue({
+      ...mockDetail,
+      currentLowestPrice: null,
+      bestCurrentPrice: null,
+      offers: [],
+      merchantOffers: [],
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/products/101']}>
+        <Routes>
+          <Route path="/products/:productId" element={<ProductDetailsPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Price Alert/i })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Price Alert/i }));
+
+    expect(screen.getByText(/Live background price monitoring is currently unavailable/i)).toBeInTheDocument();
+    expect(screen.getByText('Live price currently unavailable')).toBeInTheDocument();
+
+    const input = screen.getByPlaceholderText('e.g. 64999');
+    fireEvent.change(input, { target: { value: '99999' } });
+    fireEvent.click(screen.getByRole('button', { name: /Activate Alert/i }));
+
+    await waitFor(() => {
+      expect(createPriceAlert).toHaveBeenCalledWith(expect.objectContaining({
+        productId: 101,
+        targetPrice: 99999,
+      }));
+    });
+    expect(screen.getByText('Target Price Saved!')).toBeInTheDocument();
   });
 });

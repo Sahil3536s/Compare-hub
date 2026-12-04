@@ -86,10 +86,15 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         // Public Endpoints & Exploration Services
                         .requestMatchers("/api/auth/register", "/api/auth/login").permitAll()
+                        .requestMatchers("/api/auth/verify-email", "/api/auth/verify-email/request", "/api/auth/unsubscribe").permitAll()
                         .requestMatchers("/api/health").permitAll()
                         .requestMatchers("/api/search/**").permitAll()
                         .requestMatchers("/api/test/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/products/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/smartphones/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/smartphones/catalogue/sync").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/laptops/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/laptops/catalogue/sync").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/providers/**").permitAll()
                         .requestMatchers("/api/flights/**").permitAll()
                         .requestMatchers("/api/location/**").permitAll()
@@ -110,8 +115,9 @@ public class SecurityConfig {
                         .requestMatchers("/api/decision/**").permitAll()
                         .requestMatchers("/api/savings/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/preferences/payment/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/alerts/monitor-status").permitAll()
                         // Protected Endpoints - Strict User Isolation & Mutation
-                        .requestMatchers("/api/auth/me").authenticated()
+                        .requestMatchers("/api/auth/me", "/api/auth/verify-email/resend", "/api/auth/preferences/**").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/ranking/preferences").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/preferences/payment").authenticated()
                         .requestMatchers("/api/alerts/**").authenticated()

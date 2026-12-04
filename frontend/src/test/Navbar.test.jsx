@@ -1,7 +1,7 @@
 import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
-import { BrowserRouter } from 'react-router-dom';
+import { BrowserRouter, MemoryRouter } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import { AuthProvider } from '../context/AuthContext';
 
@@ -59,5 +59,29 @@ describe('Premium Navbar Component', () => {
     fireEvent.click(hamburger);
     expect(hamburger).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByLabelText('Mobile navigation drawer')).not.toBeInTheDocument();
+  });
+
+  it('links Compare to /compare and highlights it only on Compare/comparison routes', () => {
+    const renderAt = (route) =>
+      render(
+        <MemoryRouter initialEntries={[route]}>
+          <AuthProvider>
+            <Navbar />
+          </AuthProvider>
+        </MemoryRouter>
+      );
+
+    const { unmount } = renderAt('/compare');
+    const compareLink = screen.getByRole('link', { name: 'Compare' });
+    expect(compareLink).toHaveAttribute('href', '/compare');
+    expect(compareLink.className).toContain('bg-indigo-50');
+    unmount();
+
+    const { unmount: unmountFlights } = renderAt('/flights');
+    expect(screen.getByRole('link', { name: 'Compare' }).className).not.toContain('bg-indigo-50');
+    unmountFlights();
+
+    renderAt('/smartphones');
+    expect(screen.getByRole('link', { name: 'Compare' }).className).toContain('bg-indigo-50');
   });
 });

@@ -73,7 +73,8 @@ public class ProductServiceImpl implements ProductService {
     @Override
     @Transactional(readOnly = true)
     public ProductResponseDto getProductById(Long id) {
-        Product product = productRepository.findByIdWithOffers(id)
+        Product product = productRepository.findByIdWithSpecsAndOffers(id)
+                .or(() -> productRepository.findByIdWithOffers(id))
                 .orElseThrow(() -> new ResourceNotFoundException("Product not found with id: " + id));
         return mapToProductResponse(product);
     }
@@ -81,7 +82,8 @@ public class ProductServiceImpl implements ProductService {
     @Override
     @Transactional(readOnly = true)
     public com.comparehub.dto.CanonicalProductDetailDto getCanonicalProductDetail(Long id) {
-        Product product = productRepository.findByIdWithOffers(id)
+        Product product = productRepository.findByIdWithSpecsAndOffers(id)
+                .or(() -> productRepository.findByIdWithOffers(id))
                 .orElseThrow(() -> new ResourceNotFoundException("Product not found with id: " + id));
 
         // 1. Extract generic & structured attributes
@@ -94,6 +96,11 @@ public class ProductServiceImpl implements ProductService {
         if (structuredAttrs != null) {
             specs.putAll(structuredAttrs.toMap());
         }
+        com.comparehub.dto.SmartphoneSpecDto smartphoneSpecDto = mapSmartphoneSpec(product.getSmartphoneSpec());
+        if (smartphoneSpecDto != null) {
+            enrichSpecificationsFromSmartphoneSpec(specs, smartphoneSpecDto);
+        }
+        com.comparehub.dto.LaptopSpecDto laptopSpecDto = mapLaptopSpec(product.getLaptopSpec());
 
         // 2. Map merchant offers into NormalizedProductOfferDto
         List<MerchantOffer> offersList = product.getOffers();
@@ -103,6 +110,9 @@ public class ProductServiceImpl implements ProductService {
         List<com.comparehub.dto.NormalizedProductOfferDto> normOffers = new ArrayList<>();
         if (offersList != null) {
             for (MerchantOffer off : offersList) {
+                if (!com.comparehub.service.OfferVerificationPolicy.isVerifiedOrStaleOffer(off)) {
+                    continue;
+                }
                 com.comparehub.dto.NormalizedProductOfferDto dto = com.comparehub.dto.NormalizedProductOfferDto.builder()
                         .productId(product.getId())
                         .productName(product.getName())
@@ -124,8 +134,9 @@ public class ProductServiceImpl implements ProductService {
                         .category(product.getCategory())
                         .canonicalKey(structuredAttrs != null ? structuredAttrs.getCanonicalKey() : null)
                         .attributes(specs)
-                        .dataSource("LIVE")
-                        .live(true)
+                        .dataSource(com.comparehub.service.OfferVerificationPolicy.classifyOffer(off))
+                        .lastUpdated(off.getLastVerifiedAt() != null ? off.getLastVerifiedAt() : off.getLastUpdated())
+                        .live(com.comparehub.service.OfferVerificationPolicy.isVerifiedLiveOffer(off))
                         .build();
                 normOffers.add(dto);
             }
@@ -179,29 +190,30 @@ public class ProductServiceImpl implements ProductService {
             log.debug("Alternatives discovery error for product {}: {}", id, e.getMessage());
         }
 
-        // Ratings
-        Double avgRating = normOffers.stream()
+        // Ratings (computed only from verified offers; never fabricated)
+        java.util.OptionalDouble avgOpt = normOffers.stream()
                 .filter(o -> o.getRating() != null)
                 .mapToDouble(com.comparehub.dto.NormalizedProductOfferDto::getRating)
-                .average()
-                .orElse(4.6);
-        avgRating = Math.round(avgRating * 10.0) / 10.0;
+                .average();
+        Double avgRating = avgOpt.isPresent() ? Math.round(avgOpt.getAsDouble() * 10.0) / 10.0 : null;
 
         return com.comparehub.dto.CanonicalProductDetailDto.builder()
                 .id(product.getId())
-                .canonicalKey(structuredAttrs != null ? structuredAttrs.getCanonicalKey() : null)
+                .canonicalKey(smartphoneSpecDto != null && smartphoneSpecDto.getCanonicalKey() != null ? smartphoneSpecDto.getCanonicalKey() : (laptopSpecDto != null && laptopSpecDto.getCanonicalKey() != null ? laptopSpecDto.getCanonicalKey() : (structuredAttrs != null ? structuredAttrs.getCanonicalKey() : null)))
                 .name(product.getName())
                 .brand(product.getBrand())
                 .category(product.getCategory())
                 .imageUrl(product.getImageUrl())
                 .rating(avgRating)
-                .reviewCount(142)
+                .reviewCount(null)
                 .bestCurrentPrice(bestPrice)
                 .bestMerchant(bestMerchant)
                 .highestCurrentPrice(highestPrice)
                 .historicalAveragePrice(priceMeter != null ? priceMeter.getHistoricalAverage() : null)
                 .diffPercentFromAverage(priceMeter != null ? priceMeter.getPercentDifferenceFromAverage() : null)
                 .structuredAttributes(structuredAttrs)
+                .smartphoneSpecs(smartphoneSpecDto)
+                .laptopSpecs(laptopSpecDto)
                 .specifications(specs)
                 .merchantOffers(normOffers)
                 .priceMeter(priceMeter)
@@ -312,6 +324,136 @@ public class ProductServiceImpl implements ProductService {
                 .rating(offer.getRating())
                 .deliveryText(offer.getDeliveryText())
                 .lastUpdated(offer.getLastUpdated())
+                .build();
+    }
+    private com.comparehub.dto.SmartphoneSpecDto mapSmartphoneSpec(com.comparehub.model.SmartphoneSpec s) {
+        if (s == null) return null;
+        return com.comparehub.dto.SmartphoneSpecDto.builder()
+                .canonicalKey(s.getCanonicalKey())
+                .model(s.getModel())
+                .modelNumber(s.getModelNumber())
+                .variant(s.getVariant())
+                .ram(s.getRam())
+                .ramGb(s.getRamGb())
+                .storage(s.getStorage())
+                .storageGb(s.getStorageGb())
+                .color(s.getColor())
+                .networkType(s.getNetworkType())
+                .sku(s.getSku())
+                .displaySizeInches(s.getDisplaySizeInches())
+                .displayResolution(s.getDisplayResolution())
+                .displayTechnology(s.getDisplayTechnology())
+                .refreshRateHz(s.getRefreshRateHz())
+                .peakBrightnessNits(s.getPeakBrightnessNits())
+                .processor(s.getProcessor())
+                .chipset(s.getChipset())
+                .cpuDetails(s.getCpuDetails())
+                .gpu(s.getGpu())
+                .rearCamera(s.getRearCamera())
+                .frontCamera(s.getFrontCamera())
+                .videoRecording(s.getVideoRecording())
+                .batteryCapacityMah(s.getBatteryCapacityMah())
+                .wiredChargingW(s.getWiredChargingW())
+                .wirelessCharging(s.getWirelessCharging())
+                .wirelessChargingW(s.getWirelessChargingW())
+                .operatingSystem(s.getOperatingSystem())
+                .fiveGSupport(s.getFiveGSupport())
+                .wifiSpec(s.getWifiSpec())
+                .bluetoothSpec(s.getBluetoothSpec())
+                .nfc(s.getNfc())
+                .usbType(s.getUsbType())
+                .launchYear(s.getLaunchYear())
+                .launchDate(s.getLaunchDate())
+                .dimensions(s.getDimensions())
+                .weightGrams(s.getWeightGrams())
+                .waterResistance(s.getWaterResistance())
+                .productSource(s.getProductSource())
+                .sourceProductId(s.getSourceProductId())
+                .verificationStatus(s.getVerificationStatus())
+                .build();
+    }
+
+    private void enrichSpecificationsFromSmartphoneSpec(Map<String, String> specs, com.comparehub.dto.SmartphoneSpecDto s) {
+        if (s.getModel() != null) specs.put("Model", s.getModel());
+        if (s.getModelNumber() != null) specs.put("Model Number", s.getModelNumber());
+        if (s.getVariant() != null) specs.put("Variant", s.getVariant());
+        if (s.getRam() != null) specs.put("RAM", s.getRam());
+        if (s.getStorage() != null) specs.put("Storage", s.getStorage());
+        if (s.getColor() != null) specs.put("Colour", s.getColor());
+        if (s.getNetworkType() != null) specs.put("Network", s.getNetworkType());
+        if (s.getDisplaySizeInches() != null) specs.put("Display Size", s.getDisplaySizeInches() + " inches");
+        if (s.getDisplayTechnology() != null) specs.put("Display Type", s.getDisplayTechnology());
+        if (s.getDisplayResolution() != null) specs.put("Resolution", s.getDisplayResolution());
+        if (s.getRefreshRateHz() != null) specs.put("Refresh Rate", s.getRefreshRateHz() + " Hz");
+        if (s.getProcessor() != null) specs.put("Processor", s.getProcessor());
+        if (s.getChipset() != null) specs.put("Chipset", s.getChipset());
+        if (s.getRearCamera() != null) specs.put("Rear Camera", s.getRearCamera());
+        if (s.getFrontCamera() != null) specs.put("Front Camera", s.getFrontCamera());
+        if (s.getBatteryCapacityMah() != null) specs.put("Battery", s.getBatteryCapacityMah() + " mAh");
+        if (s.getWiredChargingW() != null) specs.put("Wired Charging", s.getWiredChargingW() + "W");
+        if (s.getOperatingSystem() != null) specs.put("Operating System", s.getOperatingSystem());
+        if (s.getLaunchYear() != null) specs.put("Launch Year", String.valueOf(s.getLaunchYear()));
+        if (s.getWeightGrams() != null) specs.put("Weight", s.getWeightGrams() + " g");
+        if (s.getWaterResistance() != null) specs.put("Water Resistance", s.getWaterResistance());
+    }
+    private com.comparehub.dto.LaptopSpecDto mapLaptopSpec(com.comparehub.model.LaptopSpec s) {
+        if (s == null) return null;
+        return com.comparehub.dto.LaptopSpecDto.builder()
+                .canonicalKey(s.getCanonicalKey())
+                .model(s.getModel())
+                .modelNumber(s.getModelNumber())
+                .productGeneration(s.getProductGeneration())
+                .launchYear(s.getLaunchYear())
+                .productType(s.getProductType())
+                .processorManufacturer(s.getProcessorManufacturer())
+                .processorModel(s.getProcessorModel())
+                .processorGeneration(s.getProcessorGeneration())
+                .cpuCores(s.getCpuCores())
+                .performanceCores(s.getPerformanceCores())
+                .efficiencyCores(s.getEfficiencyCores())
+                .baseFrequencyGhz(s.getBaseFrequencyGhz())
+                .maxFrequencyGhz(s.getMaxFrequencyGhz())
+                .gpuManufacturer(s.getGpuManufacturer())
+                .gpuModel(s.getGpuModel())
+                .gpuType(s.getGpuType())
+                .gpuMemoryGb(s.getGpuMemoryGb())
+                .ramGb(s.getRamGb())
+                .ramType(s.getRamType())
+                .ramUpgradeable(s.getRamUpgradeable())
+                .maxRamGb(s.getMaxRamGb())
+                .storageGb(s.getStorageGb())
+                .storageType(s.getStorageType())
+                .storageInterface(s.getStorageInterface())
+                .screenSizeInches(s.getScreenSizeInches())
+                .displayResolution(s.getDisplayResolution())
+                .displayTechnology(s.getDisplayTechnology())
+                .refreshRateHz(s.getRefreshRateHz())
+                .brightnessNits(s.getBrightnessNits())
+                .touchscreen(s.getTouchscreen())
+                .colorGamut(s.getColorGamut())
+                .batteryCapacityWh(s.getBatteryCapacityWh())
+                .claimedBatteryLife(s.getClaimedBatteryLife())
+                .batteryLifeSource(s.getBatteryLifeSource())
+                .weightKg(s.getWeightKg())
+                .dimensions(s.getDimensions())
+                .chargingPowerW(s.getChargingPowerW())
+                .wifiStandard(s.getWifiStandard())
+                .bluetoothVersion(s.getBluetoothVersion())
+                .usbAPorts(s.getUsbAPorts())
+                .usbCPorts(s.getUsbCPorts())
+                .thunderboltPorts(s.getThunderboltPorts())
+                .hdmiPort(s.getHdmiPort())
+                .ethernetPort(s.getEthernetPort())
+                .audioJack(s.getAudioJack())
+                .sdCardReader(s.getSdCardReader())
+                .operatingSystem(s.getOperatingSystem())
+                .osVersion(s.getOsVersion())
+                .manufacturerWarranty(s.getManufacturerWarranty())
+                .productSource(s.getProductSource())
+                .sourceProductId(s.getSourceProductId())
+                .sourceUrl(s.getSourceUrl())
+                .verificationStatus(s.getVerificationStatus())
+                .lastVerifiedAt(s.getLastVerifiedAt())
                 .build();
     }
 }

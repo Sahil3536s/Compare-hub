@@ -5,12 +5,15 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+/**
+ * Push notification channel abstraction (ready for FCM/WebPush provider wiring).
+ */
 @Slf4j
 @Component
 public class PushNotificationChannel implements NotificationChannel {
 
     @Value("${app.notifications.push.enabled:false}")
-    private boolean pushEnabled;
+    private boolean pushEnabled = false;
 
     @Override
     public String getChannelName() {
@@ -25,9 +28,8 @@ public class PushNotificationChannel implements NotificationChannel {
     @Override
     public void send(Notification notification) {
         if (!isEnabled()) {
-            return;
+            throw new IllegalStateException("Push notifications are disabled or provider is not configured.");
         }
-        log.info("Mock PUSH notification dispatched to user {}: [{}] {}",
-                notification.getUser().getId(), notification.getType(), notification.getTitle());
+        throw new IllegalStateException("Push notification provider gateway is not yet configured.");
     }
 }

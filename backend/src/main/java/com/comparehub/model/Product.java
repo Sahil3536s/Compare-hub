@@ -59,6 +59,12 @@ public class Product {
     @Builder.Default
     private List<SavedProduct> savedByUsers = new ArrayList<>();
 
+    @OneToOne(mappedBy = "product", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
+    private SmartphoneSpec smartphoneSpec;
+
+    @OneToOne(mappedBy = "product", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
+    private LaptopSpec laptopSpec;
+
     @PrePersist
     protected void onCreate() {
         if (createdAt == null) {
