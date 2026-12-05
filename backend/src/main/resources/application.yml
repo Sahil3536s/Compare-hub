@@ -1,8 +1,7 @@
 spring:
   application:
     name: comparehub-backend
-  profiles:
-    active: ${SPRING_PROFILES_ACTIVE:dev}
+  # Never default active profile to 'dev'. Require explicit SPRING_PROFILES_ACTIVE (e.g. 'dev' locally, 'prod' in production).
 
 server:
   port: ${PORT:8080}

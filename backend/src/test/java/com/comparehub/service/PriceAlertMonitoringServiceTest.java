@@ -183,4 +183,40 @@ class PriceAlertMonitoringServiceTest {
         verify(dispatcher, times(1)).dispatchPriceDrop(alert1, offer);
         verify(dispatcher, never()).dispatchPriceDrop(eq(alert2), any());
     }
+
+    @Test
+    void evaluateAlertsForUserOnlyEvaluatesThatUsersAlertsAndEnforcesCooldown() {
+        when(amazonProvider.isLiveMode()).thenReturn(false);
+        PriceAlertMonitoringService service = new PriceAlertMonitoringService(
+                alertRepository, offerRepository, eventRepository, persistenceService,
+                dispatcher, emailChannel, List.of(amazonProvider));
+
+        Product phone = Product.builder().id(4L).name("OnePlus 13").category("Smartphones").build();
+        PriceAlert user1Alert = buildAlert(41L, 1L, phone, "69999");
+
+        MerchantOffer verifiedOffer = MerchantOffer.builder()
+                .id(11L).product(phone).merchant("Amazon").price(new BigDecimal("64999"))
+                .productUrl("https://www.amazon.in/dp/B0ONEPLUS13")
+                .isVerified(true).verificationStatus("VERIFIED_LIVE")
+                .lastVerifiedAt(Instant.now())
+                .build();
+
+        when(alertRepository.findActiveAlertsWithUserAndProductByUserId(1L)).thenReturn(List.of(user1Alert));
+        when(offerRepository.findByProductIdOrderByPriceAsc(4L)).thenReturn(List.of(verifiedOffer));
+        when(dispatcher.dispatchPriceDrop(user1Alert, verifiedOffer))
+                .thenReturn(new AlertNotificationDispatcher.DeliveryResult("SENT", "EMAIL", "Delivered"));
+
+        PriceAlertMonitoringService.MonitorRunSummary summary = service.evaluateAlertsForUser(1L);
+
+        assertThat(summary.executed()).isTrue();
+        assertThat(summary.activeAlertsCount()).isEqualTo(1);
+        assertThat(summary.alertsTriggered()).isEqualTo(1);
+        verify(alertRepository, times(1)).findActiveAlertsWithUserAndProductByUserId(1L);
+        verify(alertRepository, never()).findActiveAlertsWithUserAndProduct();
+
+        // Immediate repeat call by the same user triggers per-user cooldown (429)
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.evaluateAlertsForUser(1L))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .hasMessageContaining("wait");
+    }
 }

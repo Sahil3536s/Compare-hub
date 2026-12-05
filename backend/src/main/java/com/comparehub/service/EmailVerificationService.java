@@ -2,16 +2,21 @@ package com.comparehub.service;
 
 import com.comparehub.exception.BadRequestException;
 import com.comparehub.exception.ResourceNotFoundException;
+import com.comparehub.model.EmailUnsubscribeToken;
 import com.comparehub.model.EmailVerificationToken;
 import com.comparehub.model.User;
 import com.comparehub.notification.channel.EmailNotificationChannel;
+import com.comparehub.repository.EmailUnsubscribeTokenRepository;
 import com.comparehub.repository.EmailVerificationTokenRepository;
 import com.comparehub.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -21,6 +26,7 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 /**
@@ -35,12 +41,22 @@ public class EmailVerificationService {
     public static final long TOKEN_TTL_HOURS = 24L;
     public static final long RESEND_COOLDOWN_SECONDS = 60L;
     public static final int MAX_SENDS_PER_HOUR = 5;
+    public static final long UNSUBSCRIBE_TOKEN_TTL_DAYS = 90L;
+    private static final long UNSUBSCRIBE_SETTLED_RETENTION_DAYS = 30L;
+    private static final int UNSUBSCRIBE_CLEANUP_BATCH_SIZE = 200;
 
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final UserRepository userRepository;
     private final EmailVerificationTokenRepository tokenRepository;
     private final EmailNotificationChannel emailNotificationChannel;
+
+    private EmailUnsubscribeTokenRepository unsubscribeTokenRepository;
+
+    @Autowired(required = false)
+    public void setUnsubscribeTokenRepository(EmailUnsubscribeTokenRepository unsubscribeTokenRepository) {
+        this.unsubscribeTokenRepository = unsubscribeTokenRepository;
+    }
 
     @Value("${app.frontend.base-url:http://localhost:3000}")
     private String frontendBaseUrl = "http://localhost:3000";
@@ -233,13 +249,25 @@ public class EmailVerificationService {
             return Map.of("valid", false, "requiresConfirmation", true, "message", "Unsubscribe token is required.");
         }
         String hash = sha256Hex(rawUnsubscribeToken.trim());
-        boolean valid = userRepository.findByUnsubscribeTokenHash(hash).isPresent();
+        Instant now = Instant.now();
+        boolean valid = false;
+        if (unsubscribeTokenRepository != null) {
+            Optional<EmailUnsubscribeToken> tokenOpt = unsubscribeTokenRepository.findByTokenHash(hash);
+            if (tokenOpt.isPresent()) {
+                EmailUnsubscribeToken token = tokenOpt.get();
+                valid = token.isActive(now) && token.getUser() != null;
+            } else {
+                valid = userRepository.findByUnsubscribeTokenHash(hash).isPresent();
+            }
+        } else {
+            valid = userRepository.findByUnsubscribeTokenHash(hash).isPresent();
+        }
         return Map.of(
                 "valid", valid,
                 "requiresConfirmation", true,
                 "message", valid
                         ? "Confirm unsubscribe via POST /api/auth/unsubscribe."
-                        : "Invalid unsubscribe token."
+                        : "Invalid or expired unsubscribe token."
         );
     }
 
@@ -249,11 +277,49 @@ public class EmailVerificationService {
             throw new BadRequestException("Unsubscribe token is required.");
         }
         String hash = sha256Hex(rawUnsubscribeToken.trim());
-        User user = userRepository.findByUnsubscribeTokenHash(hash)
-                .orElseThrow(() -> new BadRequestException("Invalid unsubscribe token."));
-        user.setEmailAlertsConsent(false);
-        user.setPushAlertsConsent(false);
-        userRepository.save(user);
+
+        if (unsubscribeTokenRepository != null) {
+            int updated = unsubscribeTokenRepository.consumeActiveToken(hash);
+            if (updated == 1) {
+                EmailUnsubscribeToken consumed = unsubscribeTokenRepository.findByTokenHash(hash)
+                        .orElseThrow(() -> new BadRequestException("Invalid unsubscribe token."));
+                User targetUser = consumed.getUser();
+                if (targetUser == null) {
+                    throw new BadRequestException("Invalid unsubscribe token.");
+                }
+
+                targetUser.setEmailAlertsConsent(false);
+                targetUser.setPushAlertsConsent(false);
+                if (hash.equals(targetUser.getUnsubscribeTokenHash())) {
+                    targetUser.setUnsubscribeTokenHash(null);
+                }
+                userRepository.save(targetUser);
+
+                return Map.of(
+                        "unsubscribed", true,
+                        "emailAlertsConsent", false,
+                        "pushAlertsConsent", false,
+                        "message", "You have been unsubscribed from CompareHub price alert emails."
+                );
+            }
+
+            Optional<EmailUnsubscribeToken> existingOpt = unsubscribeTokenRepository.findByTokenHash(hash);
+            if (existingOpt.isPresent()) {
+                EmailUnsubscribeToken existing = existingOpt.get();
+                if (EmailUnsubscribeToken.STATUS_USED.equals(existing.getStatus()) || existing.getUsedAt() != null) {
+                    throw new BadRequestException("This unsubscribe link has already been used.");
+                }
+                if (EmailUnsubscribeToken.STATUS_REVOKED.equals(existing.getStatus()) || existing.getRevokedAt() != null) {
+                    throw new BadRequestException("This unsubscribe link is no longer valid.");
+                }
+                throw new BadRequestException("This unsubscribe link has expired.");
+            }
+        }
+
+        int legacyUpdated = userRepository.consumeLegacyUnsubscribeToken(hash);
+        if (legacyUpdated != 1) {
+            throw new BadRequestException("Invalid unsubscribe token.");
+        }
         return Map.of(
                 "unsubscribed", true,
                 "emailAlertsConsent", false,
@@ -262,12 +328,100 @@ public class EmailVerificationService {
         );
     }
 
+    public record PreparedUnsubscribeLink(String rawToken, String tokenHash, String url) {}
+
+    /**
+     * Prepares a single unsubscribe link and hash in memory.
+     */
+    public PreparedUnsubscribeLink prepareUnsubscribeLink() {
+        String rawToken = generateRawToken();
+        String tokenHash = sha256Hex(rawToken);
+        String url = buildFrontendLink("/verify-email?unsubscribe=" + rawToken);
+        return new PreparedUnsubscribeLink(rawToken, tokenHash, url);
+    }
+
+    /**
+     * Persists a new ACTIVE multi-token unsubscribe record BEFORE SMTP dispatch without
+     * invalidating previously delivered tokens for the user.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public PreparedUnsubscribeLink persistUnsubscribeLinkBeforeSend(User user) {
+        if (user == null) {
+            throw new IllegalArgumentException("User is required to persist unsubscribe token");
+        }
+        PreparedUnsubscribeLink prepared = prepareUnsubscribeLink();
+        if (unsubscribeTokenRepository != null) {
+            Instant now = Instant.now();
+            EmailUnsubscribeToken entity = EmailUnsubscribeToken.builder()
+                    .user(user)
+                    .tokenHash(prepared.tokenHash())
+                    .status(EmailUnsubscribeToken.STATUS_ACTIVE)
+                    .createdAt(now)
+                    .expiresAt(now.plus(UNSUBSCRIBE_TOKEN_TTL_DAYS, ChronoUnit.DAYS))
+                    .build();
+            unsubscribeTokenRepository.save(entity);
+        } else {
+            user.setUnsubscribeTokenHash(prepared.tokenHash());
+            userRepository.save(user);
+        }
+        return prepared;
+    }
+
+    /**
+     * Revokes ONLY the newly created token when SMTP delivery fails or throws,
+     * leaving previously delivered active unsubscribe links valid.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void revokePreparedUnsubscribeToken(String tokenHash) {
+        if (tokenHash == null || tokenHash.isBlank() || unsubscribeTokenRepository == null) {
+            return;
+        }
+        unsubscribeTokenRepository.findByTokenHash(tokenHash).ifPresent(token -> {
+            if (EmailUnsubscribeToken.STATUS_ACTIVE.equals(token.getStatus())) {
+                token.setStatus(EmailUnsubscribeToken.STATUS_REVOKED);
+                token.setRevokedAt(Instant.now());
+                unsubscribeTokenRepository.save(token);
+            }
+        });
+    }
+
+    @Transactional
+    public void commitUnsubscribeTokenHash(User user, String tokenHash) {
+        if (user == null || tokenHash == null || tokenHash.isBlank()) {
+            return;
+        }
+        if (unsubscribeTokenRepository != null) {
+            if (unsubscribeTokenRepository.findByTokenHash(tokenHash).isEmpty()) {
+                Instant now = Instant.now();
+                unsubscribeTokenRepository.save(EmailUnsubscribeToken.builder()
+                        .user(user)
+                        .tokenHash(tokenHash)
+                        .status(EmailUnsubscribeToken.STATUS_ACTIVE)
+                        .createdAt(now)
+                        .expiresAt(now.plus(UNSUBSCRIBE_TOKEN_TTL_DAYS, ChronoUnit.DAYS))
+                        .build());
+            }
+        } else {
+            user.setUnsubscribeTokenHash(tokenHash);
+            userRepository.save(user);
+        }
+    }
+
     @Transactional
     public String issueFreshUnsubscribeLink(User user) {
-        String rawToken = generateRawToken();
-        user.setUnsubscribeTokenHash(sha256Hex(rawToken));
-        userRepository.save(user);
-        return buildFrontendLink("/verify-email?unsubscribe=" + rawToken);
+        return persistUnsubscribeLinkBeforeSend(user).url();
+    }
+
+    @Scheduled(fixedDelayString = "${app.security.unsubscribe-cleanup-ms:21600000}")
+    @Transactional
+    public int cleanupExpiredAndSettledUnsubscribeTokens() {
+        if (unsubscribeTokenRepository == null) {
+            return 0;
+        }
+        Instant now = Instant.now();
+        Instant settledCutoff = now.minus(UNSUBSCRIBE_SETTLED_RETENTION_DAYS, ChronoUnit.DAYS);
+        return unsubscribeTokenRepository.deleteExpiredOrSettledBatch(
+                now, settledCutoff, UNSUBSCRIBE_CLEANUP_BATCH_SIZE);
     }
 
     public static String sha256Hex(String input) {

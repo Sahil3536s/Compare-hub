@@ -8,18 +8,16 @@ dist/
 build/
 target/
 
-# Secrets
+# Secrets & local environment files (allow only placeholder .env.example)
 .env
 .env.*
-!.env.example
-
-# Environment files
-.env
+*.env
+*.env.local
 .env.local
 .env.development.local
 .env.test.local
 .env.production.local
-*.env*
+!.env.example
 *.key
 *.pem
 secrets/

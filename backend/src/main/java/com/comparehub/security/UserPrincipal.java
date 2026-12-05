@@ -7,8 +7,11 @@ import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 
+import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 @Getter
 @AllArgsConstructor
@@ -21,12 +24,22 @@ public class UserPrincipal implements UserDetails {
     private final Collection<? extends GrantedAuthority> authorities;
 
     public static UserPrincipal create(User user) {
+        return create(user, Set.of());
+    }
+
+    public static UserPrincipal create(User user, Set<String> adminEmails) {
+        List<GrantedAuthority> granted = new ArrayList<>();
+        granted.add(new SimpleGrantedAuthority("ROLE_USER"));
+        if (adminEmails != null && user.getEmail() != null
+                && adminEmails.contains(user.getEmail().trim().toLowerCase(Locale.ROOT))) {
+            granted.add(new SimpleGrantedAuthority("ROLE_ADMIN"));
+        }
         return new UserPrincipal(
                 user.getId(),
                 user.getName(),
                 user.getEmail(),
                 user.getPasswordHash(),
-                Collections.singletonList(new SimpleGrantedAuthority("ROLE_USER"))
+                granted
         );
     }
 

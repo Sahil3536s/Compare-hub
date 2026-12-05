@@ -4,11 +4,13 @@ import com.comparehub.dto.MerchantOfferRequestDto;
 import com.comparehub.dto.MerchantOfferResponseDto;
 import com.comparehub.dto.ProductCreateRequestDto;
 import com.comparehub.dto.ProductResponseDto;
+import com.comparehub.exception.BadRequestException;
 import com.comparehub.exception.ResourceNotFoundException;
 import com.comparehub.model.MerchantOffer;
 import com.comparehub.model.Product;
 import com.comparehub.repository.MerchantOfferRepository;
 import com.comparehub.repository.ProductRepository;
+import com.comparehub.service.OfferVerificationPolicy;
 import com.comparehub.service.ProductService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -39,6 +41,12 @@ public class ProductServiceImpl implements ProductService {
     @Transactional
     @org.springframework.cache.annotation.CacheEvict(value = "product-comparisons", allEntries = true)
     public ProductResponseDto createProduct(ProductCreateRequestDto request) {
+        if (request.getOffers() != null) {
+            for (MerchantOfferRequestDto offerDto : request.getOffers()) {
+                validateCandidateOffer(offerDto);
+            }
+        }
+
         Product product = Product.builder()
                 .name(request.getName().trim())
                 .brand(request.getBrand() != null ? request.getBrand().trim() : null)
@@ -56,14 +64,19 @@ public class ProductServiceImpl implements ProductService {
                         .merchant(offerDto.getMerchant().trim())
                         .price(offerDto.getPrice())
                         .originalPrice(offerDto.getOriginalPrice())
-                        .productUrl(offerDto.getProductUrl())
+                        .productUrl(offerDto.getProductUrl().trim())
                         .inStock(offerDto.getInStock() != null ? offerDto.getInStock() : true)
                         .rating(offerDto.getRating())
                         .deliveryText(offerDto.getDeliveryText())
+                        .dataSource("MANUAL_ENTRY")
+                        .verificationStatus("UNVERIFIED")
+                        .isVerified(false)
                         .build();
                 MerchantOffer savedOffer = merchantOfferRepository.save(offer);
                 savedProduct.getOffers().add(savedOffer);
-                priceHistoryService.recordPriceIfChanged(savedProduct, savedOffer.getMerchant(), savedOffer.getPrice(), "INR");
+                priceHistoryService.recordPriceIfChanged(
+                        savedProduct, savedOffer.getMerchant(), savedOffer.getPrice(), "INR",
+                        "MANUAL_ENTRY", false, "UNVERIFIED");
             }
         }
 
@@ -250,6 +263,7 @@ public class ProductServiceImpl implements ProductService {
     @Transactional
     @org.springframework.cache.annotation.CacheEvict(value = "product-comparisons", allEntries = true)
     public MerchantOfferResponseDto addMerchantOffer(Long productId, MerchantOfferRequestDto offerRequest) {
+        validateCandidateOffer(offerRequest);
         Product product = productRepository.findById(productId)
                 .orElseThrow(() -> new ResourceNotFoundException("Product not found with id: " + productId));
 
@@ -258,14 +272,19 @@ public class ProductServiceImpl implements ProductService {
                 .merchant(offerRequest.getMerchant().trim())
                 .price(offerRequest.getPrice())
                 .originalPrice(offerRequest.getOriginalPrice())
-                .productUrl(offerRequest.getProductUrl())
+                .productUrl(offerRequest.getProductUrl().trim())
                 .inStock(offerRequest.getInStock() != null ? offerRequest.getInStock() : true)
                 .rating(offerRequest.getRating())
                 .deliveryText(offerRequest.getDeliveryText())
+                .dataSource("MANUAL_ENTRY")
+                .verificationStatus("UNVERIFIED")
+                .isVerified(false)
                 .build();
 
         MerchantOffer savedOffer = merchantOfferRepository.save(offer);
-        priceHistoryService.recordPriceIfChanged(product, savedOffer.getMerchant(), savedOffer.getPrice(), "INR");
+        priceHistoryService.recordPriceIfChanged(
+                product, savedOffer.getMerchant(), savedOffer.getPrice(), "INR",
+                "MANUAL_ENTRY", false, "UNVERIFIED");
         return mapToOfferResponse(savedOffer);
     }
 
@@ -275,7 +294,7 @@ public class ProductServiceImpl implements ProductService {
         if (!productRepository.existsById(productId)) {
             throw new ResourceNotFoundException("Product not found with id: " + productId);
         }
-        return merchantOfferRepository.findByProductIdOrderByPriceAsc(productId).stream()
+        return filterDisplayOffers(merchantOfferRepository.findByProductIdOrderByPriceAsc(productId)).stream()
                 .map(this::mapToOfferResponse)
                 .collect(Collectors.toList());
     }
@@ -290,10 +309,40 @@ public class ProductServiceImpl implements ProductService {
         productRepository.deleteById(id);
     }
 
+    private void validateCandidateOffer(MerchantOfferRequestDto offerDto) {
+        if (offerDto == null) {
+            throw new BadRequestException("Offer payload is required.");
+        }
+        if (offerDto.getPrice() == null || offerDto.getPrice().compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BadRequestException("Offer price must be a positive INR amount.");
+        }
+        if (!OfferVerificationPolicy.isValidMerchant(offerDto.getMerchant())) {
+            throw new BadRequestException("Merchant name is missing or disallowed.");
+        }
+        if (!OfferVerificationPolicy.isValidProductUrl(offerDto.getProductUrl())) {
+            throw new BadRequestException("Invalid, placeholder, search, or disallowed retailer URL.");
+        }
+    }
+
+    private List<MerchantOffer> filterDisplayOffers(List<MerchantOffer> rawOffers) {
+        if (rawOffers == null || rawOffers.isEmpty()) {
+            return List.of();
+        }
+        List<MerchantOffer> verifiedOrStale = rawOffers.stream()
+                .filter(OfferVerificationPolicy::isVerifiedOrStaleOffer)
+                .sorted(Comparator.comparing(MerchantOffer::getPrice))
+                .collect(Collectors.toList());
+        boolean hasLiveOffer = verifiedOrStale.stream()
+                .anyMatch(OfferVerificationPolicy::isVerifiedLiveOffer);
+        return hasLiveOffer
+                ? verifiedOrStale.stream().filter(OfferVerificationPolicy::isVerifiedLiveOffer).collect(Collectors.toList())
+                : verifiedOrStale;
+    }
+
     private ProductResponseDto mapToProductResponse(Product product) {
-        List<MerchantOfferResponseDto> offerDtos = product.getOffers() != null
-                ? product.getOffers().stream().map(this::mapToOfferResponse).collect(Collectors.toList())
-                : new ArrayList<>();
+        List<MerchantOfferResponseDto> offerDtos = filterDisplayOffers(product.getOffers()).stream()
+                .map(this::mapToOfferResponse)
+                .collect(Collectors.toList());
 
         BigDecimal lowestPrice = offerDtos.stream()
                 .map(MerchantOfferResponseDto::getPrice)
@@ -308,14 +357,17 @@ public class ProductServiceImpl implements ProductService {
                 .imageUrl(product.getImageUrl())
                 .createdAt(product.getCreatedAt())
                 .lowestPrice(lowestPrice)
+                .verifiedOfferCount(offerDtos.size())
+                .catalogueOnly(offerDtos.isEmpty())
                 .offers(offerDtos)
                 .build();
     }
 
     private MerchantOfferResponseDto mapToOfferResponse(MerchantOffer offer) {
+        String classifiedStatus = OfferVerificationPolicy.classifyOffer(offer);
         return MerchantOfferResponseDto.builder()
                 .id(offer.getId())
-                .productId(offer.getProduct().getId())
+                .productId(offer.getProduct() != null ? offer.getProduct().getId() : null)
                 .merchant(offer.getMerchant())
                 .price(offer.getPrice())
                 .originalPrice(offer.getOriginalPrice())
@@ -323,7 +375,10 @@ public class ProductServiceImpl implements ProductService {
                 .inStock(offer.getInStock())
                 .rating(offer.getRating())
                 .deliveryText(offer.getDeliveryText())
-                .lastUpdated(offer.getLastUpdated())
+                .lastUpdated(offer.getLastVerifiedAt() != null ? offer.getLastVerifiedAt() : offer.getLastUpdated())
+                .dataSource(offer.getDataSource())
+                .verificationStatus(classifiedStatus)
+                .verified("VERIFIED_LIVE".equals(classifiedStatus))
                 .build();
     }
     private com.comparehub.dto.SmartphoneSpecDto mapSmartphoneSpec(com.comparehub.model.SmartphoneSpec s) {

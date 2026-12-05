@@ -6,6 +6,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
@@ -104,6 +105,7 @@ public class LaptopController {
         return ResponseEntity.ok(laptopCatalogueService.getCatalogueSourceStatuses());
     }
 
+    @PreAuthorize("hasAnyRole('ADMIN', 'INTERNAL_OPS')")
     @PostMapping("/catalogue/sync")
     public ResponseEntity<Map<String, Object>> syncCatalogue(
             @RequestParam(name = "q", required = false, defaultValue = "") String query,
@@ -112,6 +114,7 @@ public class LaptopController {
         return ResponseEntity.ok(laptopCatalogueService.syncFromExternalSources(sanitizeQuery(query), safeLimit));
     }
 
+    @PreAuthorize("hasAnyRole('ADMIN', 'INTERNAL_OPS')")
     @PostMapping("/catalogue/import")
     public ResponseEntity<Map<String, Object>> importCatalogue(
             @Valid @RequestBody List<LaptopCatalogueEntryDto> entries) {

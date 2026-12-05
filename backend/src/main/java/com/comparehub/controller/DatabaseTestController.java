@@ -7,6 +7,7 @@ import com.comparehub.service.ProductService;
 import com.comparehub.service.UserService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -15,9 +16,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Controller strictly for testing and validating database persistence,
- * relational mapping, Flyway migrations, and DTO layer in Phase 3.
+ * Development-only controller for validating database persistence,
+ * relational mapping, Flyway migrations, and DTO layer.
  */
+@Profile("dev")
 @RestController
 @RequestMapping("/api/test")
 @RequiredArgsConstructor

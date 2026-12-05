@@ -23,4 +23,7 @@ public class MerchantOfferResponseDto {
     private BigDecimal rating;
     private String deliveryText;
     private Instant lastUpdated;
+    private String dataSource;
+    private String verificationStatus;
+    private Boolean verified;
 }

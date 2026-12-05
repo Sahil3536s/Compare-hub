@@ -5,9 +5,12 @@ import com.comparehub.security.JwtAuthenticationEntryPoint;
 import com.comparehub.security.JwtAuthenticationFilter;
 import com.comparehub.security.RateLimitingFilter;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.AuthenticationProvider;
@@ -46,6 +49,17 @@ public class SecurityConfig {
     @Value("${app.cors.allowed-origins:http://localhost:5173,http://localhost:3000}")
     private String allowedOrigins;
 
+    private Environment environment;
+
+    @Autowired(required = false)
+    public void setEnvironment(Environment environment) {
+        this.environment = environment;
+    }
+
+    private boolean isDevProfileActive() {
+        return environment != null && environment.acceptsProfiles(Profiles.of("dev"));
+    }
+
     @Bean
     public PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder(12); // BCrypt strength factor 12
@@ -83,51 +97,62 @@ public class SecurityConfig {
                         .contentSecurityPolicy(csp -> csp
                                 .policyDirectives("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' http://localhost:8080 http://localhost:5173; frame-ancestors 'none';"))
                 )
-                .authorizeHttpRequests(auth -> auth
+                .authorizeHttpRequests(auth -> {
                         // Public Endpoints & Exploration Services
-                        .requestMatchers("/api/auth/register", "/api/auth/login").permitAll()
-                        .requestMatchers("/api/auth/verify-email", "/api/auth/verify-email/request", "/api/auth/unsubscribe").permitAll()
-                        .requestMatchers("/api/health").permitAll()
-                        .requestMatchers("/api/search/**").permitAll()
-                        .requestMatchers("/api/test/**").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/products/**").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/smartphones/**").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/smartphones/catalogue/sync").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/laptops/**").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/laptops/catalogue/sync").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/providers/**").permitAll()
-                        .requestMatchers("/api/flights/**").permitAll()
-                        .requestMatchers("/api/location/**").permitAll()
-                        .requestMatchers("/api/rides/**").permitAll()
-                        .requestMatchers(HttpMethod.GET,"/api/airports/search", "/api/airports/suggest").permitAll()
+                        auth.requestMatchers("/api/auth/register", "/api/auth/login").permitAll()
+                            .requestMatchers("/api/auth/verify-email", "/api/auth/verify-email/request", "/api/auth/unsubscribe").permitAll()
+                            .requestMatchers("/api/health").permitAll()
+                            .requestMatchers("/api/search/**").permitAll();
 
-                        .requestMatchers("/api/recommendations/**").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/ranking/**").permitAll()
-                        .requestMatchers("/api/cart/**").permitAll()
-                        .requestMatchers("/api/cache/**").permitAll()
-                        .requestMatchers("/api/alternatives/**").permitAll()
-                        .requestMatchers("/api/journey/**").permitAll()
-                        .requestMatchers("/api/group-travel/**").permitAll()
-                        .requestMatchers("/api/optimization/**").permitAll()
-                        .requestMatchers("/api/deals/**").permitAll()
-                        .requestMatchers("/api/budget/**").permitAll()
-                        .requestMatchers("/api/advisor/**").permitAll()
-                        .requestMatchers("/api/decision/**").permitAll()
-                        .requestMatchers("/api/savings/**").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/preferences/payment/**").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/alerts/monitor-status").permitAll()
-                        // Protected Endpoints - Strict User Isolation & Mutation
-                        .requestMatchers("/api/auth/me", "/api/auth/verify-email/resend", "/api/auth/preferences/**").authenticated()
-                        .requestMatchers(HttpMethod.POST, "/api/ranking/preferences").authenticated()
-                        .requestMatchers(HttpMethod.POST, "/api/preferences/payment").authenticated()
-                        .requestMatchers("/api/alerts/**").authenticated()
-                        .requestMatchers("/api/saved/**").authenticated()
-                        .requestMatchers("/api/history/**").authenticated()
-                        .requestMatchers("/api/dashboard/**").authenticated()
-                        .requestMatchers("/api/notifications/**").authenticated()
-                        // Any other request
-                        .anyRequest().authenticated()
-                )
+                        // Dev-only diagnostic/seeding endpoints: disabled in non-dev profiles
+                        if (isDevProfileActive()) {
+                            auth.requestMatchers("/api/test/**").permitAll();
+                        } else {
+                            auth.requestMatchers("/api/test/**").denyAll();
+                        }
+
+                        auth.requestMatchers(HttpMethod.GET, "/api/products/**").permitAll()
+                            .requestMatchers(HttpMethod.GET, "/api/smartphones/**").permitAll()
+                            .requestMatchers(HttpMethod.POST, "/api/smartphones/catalogue/sync", "/api/smartphones/catalogue/import").hasAnyRole("ADMIN", "INTERNAL_OPS")
+                            .requestMatchers(HttpMethod.GET, "/api/laptops/**").permitAll()
+                            .requestMatchers(HttpMethod.POST, "/api/laptops/catalogue/sync", "/api/laptops/catalogue/import").hasAnyRole("ADMIN", "INTERNAL_OPS")
+                            .requestMatchers(HttpMethod.GET, "/api/providers/**").permitAll()
+                            .requestMatchers("/api/flights/**").permitAll()
+                            .requestMatchers("/api/location/**").permitAll()
+                            .requestMatchers("/api/rides/**").permitAll()
+                            .requestMatchers(HttpMethod.GET, "/api/airports/search", "/api/airports/suggest").permitAll()
+
+                            .requestMatchers("/api/recommendations/**").permitAll()
+                            .requestMatchers(HttpMethod.GET, "/api/ranking/**").permitAll()
+                            .requestMatchers("/api/cart/**").permitAll()
+                            .requestMatchers(HttpMethod.GET, "/api/cache/names").permitAll()
+                            .requestMatchers(HttpMethod.POST, "/api/cache/evict/**", "/api/cache/evict-all").hasAnyRole("ADMIN", "INTERNAL_OPS")
+                            .requestMatchers("/api/cache/**").hasAnyRole("ADMIN", "INTERNAL_OPS")
+                            .requestMatchers("/api/alternatives/**").permitAll()
+                            .requestMatchers("/api/journey/**").permitAll()
+                            .requestMatchers("/api/group-travel/**").permitAll()
+                            .requestMatchers("/api/optimization/**").permitAll()
+                            .requestMatchers("/api/deals/**").permitAll()
+                            .requestMatchers("/api/budget/**").permitAll()
+                            .requestMatchers("/api/advisor/**").permitAll()
+                            .requestMatchers("/api/decision/**").permitAll()
+                            .requestMatchers("/api/savings/**").permitAll()
+                            .requestMatchers(HttpMethod.GET, "/api/preferences/payment/**").permitAll()
+                            .requestMatchers(HttpMethod.GET, "/api/alerts/monitor-status").permitAll()
+                            // Operational Endpoints
+                            .requestMatchers(HttpMethod.POST, "/api/alerts/admin/check-now").hasAnyRole("ADMIN", "INTERNAL_OPS")
+                            // Protected Endpoints - Strict User Isolation & Mutation (excludes ROLE_INTERNAL_OPS)
+                            .requestMatchers("/api/auth/me", "/api/auth/verify-email/resend", "/api/auth/preferences/**").hasAnyRole("USER", "ADMIN")
+                            .requestMatchers(HttpMethod.POST, "/api/ranking/preferences").hasAnyRole("USER", "ADMIN")
+                            .requestMatchers(HttpMethod.POST, "/api/preferences/payment").hasAnyRole("USER", "ADMIN")
+                            .requestMatchers("/api/alerts/**").hasAnyRole("USER", "ADMIN")
+                            .requestMatchers("/api/saved/**").hasAnyRole("USER", "ADMIN")
+                            .requestMatchers("/api/history/**").hasAnyRole("USER", "ADMIN")
+                            .requestMatchers("/api/dashboard/**").hasAnyRole("USER", "ADMIN")
+                            .requestMatchers("/api/notifications/**").hasAnyRole("USER", "ADMIN")
+                            // Any other request
+                            .anyRequest().authenticated();
+                })
                 .authenticationProvider(authenticationProvider())
                 .addFilterBefore(rateLimitingFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);

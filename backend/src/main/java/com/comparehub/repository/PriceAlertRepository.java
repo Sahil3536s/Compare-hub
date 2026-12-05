@@ -25,6 +25,9 @@ public interface PriceAlertRepository extends JpaRepository<PriceAlert, Long> {
     @Query("SELECT DISTINCT pa FROM PriceAlert pa JOIN FETCH pa.user JOIN FETCH pa.product p LEFT JOIN FETCH p.smartphoneSpec LEFT JOIN FETCH p.laptopSpec WHERE pa.active = true")
     List<PriceAlert> findActiveAlertsWithUserAndProduct();
 
+    @Query("SELECT DISTINCT pa FROM PriceAlert pa JOIN FETCH pa.user JOIN FETCH pa.product p LEFT JOIN FETCH p.smartphoneSpec LEFT JOIN FETCH p.laptopSpec WHERE pa.active = true AND pa.user.id = :userId")
+    List<PriceAlert> findActiveAlertsWithUserAndProductByUserId(@Param("userId") Long userId);
+
     @Query("SELECT pa FROM PriceAlert pa WHERE pa.product.id = :productId AND pa.active = true AND pa.targetPrice >= :currentPrice")
     List<PriceAlert> findTriggerableAlerts(@Param("productId") Long productId, @Param("currentPrice") BigDecimal currentPrice);
 

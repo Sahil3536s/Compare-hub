@@ -76,14 +76,14 @@
 | Variable | Description | Default / Example |
 | :--- | :--- | :--- |
 | `PORT` | Server HTTP port | `8080` |
-| `SPRING_PROFILES_ACTIVE` | Active Spring profile (`dev` or `prod`) | `dev` |
+| `SPRING_PROFILES_ACTIVE` | Active Spring profile (`dev` or `prod`; required explicitly, no `dev` default) | `dev` (local) / `prod` (production) |
 | `DB_URL` / `DATABASE_URL` | PostgreSQL JDBC connection URL | `jdbc:postgresql://localhost:5432/comparehub` |
 | `DB_USERNAME` | Database username | `postgres` |
 | `DB_PASSWORD` | Database password | `postgres` |
 | `REDIS_HOST` | Redis host | `localhost` |
 | `REDIS_PORT` | Redis port | `6379` |
 | `REDIS_ENABLED` | Enable/disable Redis caching | `true` |
-| `JWT_SECRET` | 256-bit hexadecimal signing key | `404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970` |
+| `JWT_SECRET` | Random 256-bit signing key (required across all profiles, no fallback) | `<your-random-256-bit-secret>` |
 | `CORS_ALLOWED_ORIGINS` | Comma-separated allowed frontend origins | `http://localhost:5173,http://localhost:3000` |
 
 #### Frontend (`frontend/.env`):
@@ -105,7 +105,7 @@
    ```
 3. Run Spring Boot application (Flyway migrations will run automatically):
    ```powershell
-   .\mvnw.cmd spring-boot:run
+   $env:SPRING_PROFILES_ACTIVE="dev"; .\mvnw.cmd spring-boot:run
    ```
 4. Verify backend health endpoint:
    ```bash
@@ -163,7 +163,7 @@ docker compose up -d --build
 
 Run the entire platform (PostgreSQL, Redis, Backend, Frontend) with a single command:
 ```bash
-docker-compose up --build
+docker compose up --build   # uses 'prod' profile; add -f docker-compose.dev.yml for 'dev'
 ```
 - Frontend: `http://localhost:3000`
 - Backend API: `http://localhost:8080`
@@ -249,7 +249,7 @@ npm run build
 
 #### Option B: Native Maven / Java 21
 1. **Build Command**: `./mvnw clean package -DskipTests`
-2. **Start Command**: `java -jar target/*.jar`
+2. **Start Command**: `SPRING_PROFILES_ACTIVE=prod java -jar target/*.jar`
 
 ---
 

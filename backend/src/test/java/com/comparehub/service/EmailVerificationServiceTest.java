@@ -1,9 +1,11 @@
 package com.comparehub.service;
 
 import com.comparehub.exception.BadRequestException;
+import com.comparehub.model.EmailUnsubscribeToken;
 import com.comparehub.model.EmailVerificationToken;
 import com.comparehub.model.User;
 import com.comparehub.notification.channel.EmailNotificationChannel;
+import com.comparehub.repository.EmailUnsubscribeTokenRepository;
 import com.comparehub.repository.EmailVerificationTokenRepository;
 import com.comparehub.repository.UserRepository;
 import org.junit.jupiter.api.Test;
@@ -16,6 +18,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -238,11 +241,90 @@ class EmailVerificationServiceTest {
         user.setEmailAlertsConsent(true);
         String link = verificationService.issueFreshUnsubscribeLink(user);
         String rawUnsub = link.substring(link.indexOf("unsubscribe=") + 12);
-        when(userRepository.findByUnsubscribeTokenHash(EmailVerificationService.sha256Hex(rawUnsub)))
-                .thenReturn(Optional.of(user));
+        String legacyHash = EmailVerificationService.sha256Hex(rawUnsub);
+        when(userRepository.consumeLegacyUnsubscribeToken(legacyHash)).thenAnswer(inv -> {
+            user.setEmailAlertsConsent(false);
+            user.setPushAlertsConsent(false);
+            user.setUnsubscribeTokenHash(null);
+            return 1;
+        });
 
         Map<String, Object> tokenUnsub = verificationService.unsubscribeByToken(rawUnsub);
         assertThat(tokenUnsub.get("unsubscribed")).isEqualTo(true);
         assertThat(user.getEmailAlertsConsent()).isFalse();
+    }
+
+    @Test
+    void supportsMultipleActiveUnsubscribeTokensEnforcesSingleUseExpiryAndCrossUserIsolation() {
+        EmailUnsubscribeTokenRepository unsubRepo = mock(EmailUnsubscribeTokenRepository.class);
+        Map<String, EmailUnsubscribeToken> store = new HashMap<>();
+        when(unsubRepo.save(any(EmailUnsubscribeToken.class))).thenAnswer(inv -> {
+            EmailUnsubscribeToken t = inv.getArgument(0);
+            store.put(t.getTokenHash(), t);
+            return t;
+        });
+        when(unsubRepo.findByTokenHash(anyString())).thenAnswer(inv ->
+                Optional.ofNullable(store.get(inv.<String>getArgument(0))));
+        when(unsubRepo.consumeActiveToken(anyString())).thenAnswer(inv -> {
+            EmailUnsubscribeToken t = store.get(inv.<String>getArgument(0));
+            Instant now = Instant.now();
+            if (t != null && EmailUnsubscribeToken.STATUS_ACTIVE.equals(t.getStatus())
+                    && t.getUsedAt() == null && t.getRevokedAt() == null
+                    && t.getExpiresAt() != null && t.getExpiresAt().isAfter(now)) {
+                t.setStatus(EmailUnsubscribeToken.STATUS_USED);
+                t.setUsedAt(now);
+                return 1;
+            }
+            return 0;
+        });
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        EmailVerificationService svc = new EmailVerificationService(userRepository, tokenRepository, emailNotificationChannel);
+        svc.setUnsubscribeTokenRepository(unsubRepo);
+
+        User userA = User.builder()
+                .id(10L).name("User A").email("a@example.com").passwordHash("pw")
+                .emailVerified(true).emailAlertsConsent(true).pushAlertsConsent(true).build();
+        User userB = User.builder()
+                .id(20L).name("User B").email("b@example.com").passwordHash("pw")
+                .emailVerified(true).emailAlertsConsent(true).pushAlertsConsent(true).build();
+
+        // Persist two tokens for User A (simulating two delivered emails)
+        EmailVerificationService.PreparedUnsubscribeLink link1 = svc.persistUnsubscribeLinkBeforeSend(userA);
+        EmailVerificationService.PreparedUnsubscribeLink link2 = svc.persistUnsubscribeLinkBeforeSend(userA);
+        assertThat(link1.tokenHash()).isNotEqualTo(link2.tokenHash());
+
+        // Both older link1 and newer link2 remain valid simultaneously
+        assertThat(svc.inspectUnsubscribeToken(link1.rawToken()).get("valid")).isEqualTo(true);
+        assertThat(svc.inspectUnsubscribeToken(link2.rawToken()).get("valid")).isEqualTo(true);
+
+        // Revoking a failed delivery token only invalidates that token, not prior tokens
+        EmailVerificationService.PreparedUnsubscribeLink failedLink = svc.persistUnsubscribeLinkBeforeSend(userA);
+        svc.revokePreparedUnsubscribeToken(failedLink.tokenHash());
+        assertThat(svc.inspectUnsubscribeToken(failedLink.rawToken()).get("valid")).isEqualTo(false);
+        assertThat(svc.inspectUnsubscribeToken(link1.rawToken()).get("valid")).isEqualTo(true);
+
+        // Redeeming older link1 succeeds, updates ONLY User A, and leaves User B untouched
+        Map<String, Object> result = svc.unsubscribeByToken(link1.rawToken());
+        assertThat(result.get("unsubscribed")).isEqualTo(true);
+        assertThat(userA.getEmailAlertsConsent()).isFalse();
+        assertThat(userA.getPushAlertsConsent()).isFalse();
+        assertThat(userB.getEmailAlertsConsent()).isTrue();
+        assertThat(userB.getPushAlertsConsent()).isTrue();
+
+        // Reusing link1 fails (single-use)
+        assertThatThrownBy(() -> svc.unsubscribeByToken(link1.rawToken()))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("already been used");
+
+        // Link2 remains active until redeemed or expired
+        assertThat(svc.inspectUnsubscribeToken(link2.rawToken()).get("valid")).isEqualTo(true);
+
+        // Expired token fails
+        store.get(link2.tokenHash()).setExpiresAt(Instant.now().minus(1, ChronoUnit.HOURS));
+        assertThat(svc.inspectUnsubscribeToken(link2.rawToken()).get("valid")).isEqualTo(false);
+        assertThatThrownBy(() -> svc.unsubscribeByToken(link2.rawToken()))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("expired");
     }
 }

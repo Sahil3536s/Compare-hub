@@ -5,6 +5,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Collection;
@@ -24,6 +25,7 @@ public class CacheController {
         return ResponseEntity.ok(cacheManager.getCacheNames());
     }
 
+    @PreAuthorize("hasAnyRole('ADMIN', 'INTERNAL_OPS')")
     @PostMapping("/evict/{cacheName}")
     public ResponseEntity<Map<String, Object>> evictCache(@PathVariable String cacheName) {
         Cache cache = cacheManager.getCache(cacheName);
@@ -44,6 +46,7 @@ public class CacheController {
         }
     }
 
+    @PreAuthorize("hasAnyRole('ADMIN', 'INTERNAL_OPS')")
     @PostMapping("/evict-all")
     public ResponseEntity<Map<String, Object>> evictAllCaches() {
         Collection<String> cacheNames = cacheManager.getCacheNames();

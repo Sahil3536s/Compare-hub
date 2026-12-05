@@ -18,10 +18,11 @@ import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
 import org.springframework.test.web.servlet.MockMvc;
 
-import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -53,7 +54,13 @@ class EmailVerificationSecurityTest {
     private CustomUserDetailsService customUserDetailsService;
 
     private UserPrincipal userPrincipal(Long id) {
-        return new UserPrincipal(id, "User " + id, "user" + id + "@example.com", "pw", Collections.emptyList());
+        return new UserPrincipal(
+                id,
+                "User " + id,
+                "user" + id + "@example.com",
+                "pw",
+                List.of(new SimpleGrantedAuthority("ROLE_USER"))
+        );
     }
 
     @Test

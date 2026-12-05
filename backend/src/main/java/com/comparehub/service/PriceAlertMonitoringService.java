@@ -12,12 +12,16 @@ import com.comparehub.repository.PriceAlertRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
@@ -40,6 +44,7 @@ public class PriceAlertMonitoringService {
     private final List<ProductProvider> productProviders;
 
     private final AtomicBoolean jobRunning = new AtomicBoolean(false);
+    private final Map<Long, Instant> userLastCheckAt = new ConcurrentHashMap<>();
     private volatile Instant lastCycleCompletedAt;
 
     @Value("${app.alerts.monitoring.enabled:true}")
@@ -50,6 +55,9 @@ public class PriceAlertMonitoringService {
 
     @Value("${app.alerts.monitoring.provider-cooldown-ms:1200}")
     private long providerCooldownMs = 1200L;
+
+    @Value("${app.alerts.monitoring.user-check-cooldown-seconds:60}")
+    private long userCheckCooldownSeconds = 60L;
 
     @Value("${app.notifications.email.enabled:false}")
     private boolean emailConfigEnabled = false;
@@ -106,6 +114,33 @@ public class PriceAlertMonitoringService {
         return evaluateActiveAlerts();
     }
 
+    /**
+     * User-scoped manual monitoring trigger with per-user cooldown.
+     * Never evaluates or modifies alerts belonging to other users.
+     */
+    public MonitorRunSummary evaluateAlertsForUser(Long userId) {
+        if (userId == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required.");
+        }
+        Instant now = Instant.now();
+        Instant lastRun = userLastCheckAt.get(userId);
+        if (lastRun != null && userCheckCooldownSeconds > 0
+                && Duration.between(lastRun, now).getSeconds() < userCheckCooldownSeconds) {
+            throw new ResponseStatusException(
+                    HttpStatus.TOO_MANY_REQUESTS,
+                    "Please wait before requesting another manual price check for your alerts."
+            );
+        }
+
+        userLastCheckAt.put(userId, now);
+        List<PriceAlert> userAlerts = priceAlertRepository.findActiveAlertsWithUserAndProductByUserId(userId);
+        if (userAlerts == null || userAlerts.isEmpty()) {
+            return new MonitorRunSummary(true, false, 0, 0, 0, 0, 0, 0, 0,
+                    "No enabled price alerts to evaluate for your account.", Instant.now());
+        }
+        return evaluateAlertList(userAlerts, false);
+    }
+
     public MonitorRunSummary evaluateActiveAlerts() {
         if (!jobRunning.compareAndSet(false, true)) {
             log.warn("Skipping overlapping PriceAlertMonitoringService run while previous job is active.");
@@ -120,149 +155,153 @@ public class PriceAlertMonitoringService {
                 return new MonitorRunSummary(true, false, 0, 0, 0, 0, 0, 0, 0,
                         "No enabled price alerts to evaluate.", lastCycleCompletedAt);
             }
+            return evaluateAlertList(activeAlerts, true);
+        } finally {
+            jobRunning.set(false);
+        }
+    }
 
-            List<ProductProvider> liveProviders = getConfiguredLiveProviders();
-            Map<Long, List<PriceAlert>> alertsByProduct = activeAlerts.stream()
-                    .collect(Collectors.groupingBy(a -> a.getProduct().getId(), LinkedHashMap::new, Collectors.toList()));
+    private MonitorRunSummary evaluateAlertList(List<PriceAlert> activeAlerts, boolean updateGlobalLastChecked) {
+        List<ProductProvider> liveProviders = getConfiguredLiveProviders();
+        Map<Long, List<PriceAlert>> alertsByProduct = activeAlerts.stream()
+                .collect(Collectors.groupingBy(a -> a.getProduct().getId(), LinkedHashMap::new, Collectors.toList()));
 
-            int alertsTriggered = 0;
-            int notificationsSent = 0;
-            int duplicateSuppressed = 0;
-            int providerErrors = 0;
-            int liveQueriesCount = 0;
+        int alertsTriggered = 0;
+        int notificationsSent = 0;
+        int duplicateSuppressed = 0;
+        int providerErrors = 0;
+        int liveQueriesCount = 0;
 
-            Instant now = Instant.now();
-            boolean firstProductQuery = true;
+        Instant now = Instant.now();
+        boolean firstProductQuery = true;
 
-            for (Map.Entry<Long, List<PriceAlert>> entry : alertsByProduct.entrySet()) {
-                Long productId = entry.getKey();
-                List<PriceAlert> productAlerts = entry.getValue();
-                Product product = productAlerts.get(0).getProduct();
+        for (Map.Entry<Long, List<PriceAlert>> entry : alertsByProduct.entrySet()) {
+            Long productId = entry.getKey();
+            List<PriceAlert> productAlerts = entry.getValue();
+            Product product = productAlerts.get(0).getProduct();
 
-                if (!liveProviders.isEmpty()) {
-                    if (!firstProductQuery && providerCooldownMs > 0) {
-                        sleepQuietly(providerCooldownMs);
-                    }
-                    firstProductQuery = false;
+            if (!liveProviders.isEmpty()) {
+                if (!firstProductQuery && providerCooldownMs > 0) {
+                    sleepQuietly(providerCooldownMs);
+                }
+                firstProductQuery = false;
 
-                    for (ProductProvider provider : liveProviders) {
-                        liveQueriesCount++;
-                        try {
-                            List<NormalizedProductOfferDto> fetched = fetchWithRetry(provider, product.getName());
-                            if (!fetched.isEmpty()) {
-                                verifiedOfferPersistenceService.persistVerifiedOffers(
-                                        product, product.getSmartphoneSpec(), product.getLaptopSpec(), fetched);
-                            }
-                        } catch (Exception ex) {
-                            providerErrors++;
-                            log.warn("Provider '{}' failed while checking product {}: {}",
-                                    provider.getProviderName(), productId, ex.getMessage());
+                for (ProductProvider provider : liveProviders) {
+                    liveQueriesCount++;
+                    try {
+                        List<NormalizedProductOfferDto> fetched = fetchWithRetry(provider, product.getName());
+                        if (!fetched.isEmpty()) {
+                            verifiedOfferPersistenceService.persistVerifiedOffers(
+                                    product, product.getSmartphoneSpec(), product.getLaptopSpec(), fetched);
                         }
+                    } catch (Exception ex) {
+                        providerErrors++;
+                        log.warn("Provider '{}' failed while checking product {}: {}",
+                                provider.getProviderName(), productId, ex.getMessage());
                     }
                 }
+            }
 
-                // Evaluate strictly from fresh VERIFIED_LIVE offers (never STALE, DEMO, or UNVERIFIED)
-                List<MerchantOffer> freshVerifiedOffers = merchantOfferRepository.findByProductIdOrderByPriceAsc(productId)
-                        .stream()
-                        .filter(OfferVerificationPolicy::isVerifiedLiveOffer)
-                        .sorted(Comparator.comparing(MerchantOffer::getPrice))
-                        .collect(Collectors.toList());
+            // Evaluate strictly from fresh VERIFIED_LIVE offers (never STALE, DEMO, or UNVERIFIED)
+            List<MerchantOffer> freshVerifiedOffers = merchantOfferRepository.findByProductIdOrderByPriceAsc(productId)
+                    .stream()
+                    .filter(OfferVerificationPolicy::isVerifiedLiveOffer)
+                    .sorted(Comparator.comparing(MerchantOffer::getPrice))
+                    .collect(Collectors.toList());
 
-                for (PriceAlert alert : productAlerts) {
-                    alert.setLastCheckedAt(now);
+            for (PriceAlert alert : productAlerts) {
+                alert.setLastCheckedAt(now);
 
-                    Optional<MerchantOffer> matchingOffer = selectBestOfferForAlert(alert, freshVerifiedOffers);
-                    if (matchingOffer.isEmpty()) {
-                        saveEvent(alert, product, "NO_VERIFIED_OFFERS", null, null, null, null,
-                                liveProviders.isEmpty() ? "PROVIDER_UNAVAILABLE" : "NO_LIVE_OFFERS",
-                                liveProviders.isEmpty()
-                                        ? "No authorized live Indian retailer credentials configured."
-                                        : "No fresh VERIFIED_LIVE offer available for evaluation.");
+                Optional<MerchantOffer> matchingOffer = selectBestOfferForAlert(alert, freshVerifiedOffers);
+                if (matchingOffer.isEmpty()) {
+                    saveEvent(alert, product, "NO_VERIFIED_OFFERS", null, null, null, null,
+                            liveProviders.isEmpty() ? "PROVIDER_UNAVAILABLE" : "NO_LIVE_OFFERS",
+                            liveProviders.isEmpty()
+                                    ? "No authorized live Indian retailer credentials configured."
+                                    : "No fresh VERIFIED_LIVE offer available for evaluation.");
+                    priceAlertRepository.save(alert);
+                    continue;
+                }
+
+                MerchantOffer bestOffer = matchingOffer.get();
+                BigDecimal observedPrice = bestOffer.getPrice();
+                alert.setLastCheckedPrice(observedPrice);
+
+                if (observedPrice.compareTo(alert.getTargetPrice()) <= 0) {
+                    boolean duplicateSamePrice = alert.getLastNotifiedPrice() != null
+                            && alert.getLastNotifiedPrice().compareTo(observedPrice) == 0
+                            && "SENT".equalsIgnoreCase(alert.getNotificationStatus());
+
+                    if (duplicateSamePrice) {
+                        duplicateSuppressed++;
+                        alert.setAlertStatus("TRIGGERED");
+                        saveEvent(alert, product, "TRIGGERED", observedPrice, bestOffer.getMerchant(),
+                                bestOffer.getProductUrl(), "EMAIL", "DUPLICATE_SUPPRESSED",
+                                "Duplicate notification suppressed for unchanged target price ₹" + observedPrice);
                         priceAlertRepository.save(alert);
                         continue;
                     }
 
-                    MerchantOffer bestOffer = matchingOffer.get();
-                    BigDecimal observedPrice = bestOffer.getPrice();
-                    alert.setLastCheckedPrice(observedPrice);
+                    alertsTriggered++;
+                    alert.setAlertStatus("TRIGGERED");
+                    alert.setTriggeredAt(now);
+                    alert.setTriggeredPrice(observedPrice);
+                    alert.setTriggeredMerchant(bestOffer.getMerchant());
+                    alert.setTriggeredProductUrl(bestOffer.getProductUrl());
 
-                    if (observedPrice.compareTo(alert.getTargetPrice()) <= 0) {
-                        boolean duplicateSamePrice = alert.getLastNotifiedPrice() != null
-                                && alert.getLastNotifiedPrice().compareTo(observedPrice) == 0
-                                && "SENT".equalsIgnoreCase(alert.getNotificationStatus());
+                    saveEvent(alert, product, "TRIGGERED", observedPrice, bestOffer.getMerchant(),
+                            bestOffer.getProductUrl(), null, "EVALUATED",
+                            String.format("Price ₹%s reached target ₹%s on %s",
+                                    observedPrice.stripTrailingZeros().toPlainString(),
+                                    alert.getTargetPrice().stripTrailingZeros().toPlainString(),
+                                    bestOffer.getMerchant()));
 
-                        if (duplicateSamePrice) {
-                            duplicateSuppressed++;
-                            alert.setAlertStatus("TRIGGERED");
-                            saveEvent(alert, product, "TRIGGERED", observedPrice, bestOffer.getMerchant(),
-                                    bestOffer.getProductUrl(), "EMAIL", "DUPLICATE_SUPPRESSED",
-                                    "Duplicate notification suppressed for unchanged target price ₹" + observedPrice);
-                            priceAlertRepository.save(alert);
-                            continue;
-                        }
+                    AlertNotificationDispatcher.DeliveryResult delivery =
+                            notificationDispatcher.dispatchPriceDrop(alert, bestOffer);
+                    alert.setNotificationStatus(delivery.status());
 
-                        alertsTriggered++;
-                        alert.setAlertStatus("TRIGGERED");
-                        alert.setTriggeredAt(now);
-                        alert.setTriggeredPrice(observedPrice);
-                        alert.setTriggeredMerchant(bestOffer.getMerchant());
-                        alert.setTriggeredProductUrl(bestOffer.getProductUrl());
-
-                        saveEvent(alert, product, "TRIGGERED", observedPrice, bestOffer.getMerchant(),
-                                bestOffer.getProductUrl(), null, "EVALUATED",
-                                String.format("Price ₹%s reached target ₹%s on %s",
-                                        observedPrice.stripTrailingZeros().toPlainString(),
-                                        alert.getTargetPrice().stripTrailingZeros().toPlainString(),
-                                        bestOffer.getMerchant()));
-
-                        AlertNotificationDispatcher.DeliveryResult delivery =
-                                notificationDispatcher.dispatchPriceDrop(alert, bestOffer);
-                        alert.setNotificationStatus(delivery.status());
-
-                        if ("SENT".equals(delivery.status())) {
-                            notificationsSent++;
-                            alert.setLastNotifiedPrice(observedPrice);
-                            alert.setLastNotifiedAt(now);
-                            alert.setNotificationError(null);
-                        } else if ("FAILED".equals(delivery.status())) {
-                            alert.setNotificationError(delivery.message());
-                        } else {
-                            alert.setNotificationError(delivery.message());
-                        }
+                    if ("SENT".equals(delivery.status())) {
+                        notificationsSent++;
+                        alert.setLastNotifiedPrice(observedPrice);
+                        alert.setLastNotifiedAt(now);
+                        alert.setNotificationError(null);
                     } else {
-                        alert.setAlertStatus("ACTIVE");
-                        saveEvent(alert, product, "CHECKED_ABOVE_TARGET", observedPrice, bestOffer.getMerchant(),
-                                bestOffer.getProductUrl(), null, "ABOVE_TARGET",
-                                String.format("Current verified price ₹%s is above target ₹%s",
-                                        observedPrice.stripTrailingZeros().toPlainString(),
-                                        alert.getTargetPrice().stripTrailingZeros().toPlainString()));
+                        alert.setNotificationError(delivery.message());
                     }
-
-                    priceAlertRepository.save(alert);
+                } else {
+                    alert.setAlertStatus("ACTIVE");
+                    saveEvent(alert, product, "CHECKED_ABOVE_TARGET", observedPrice, bestOffer.getMerchant(),
+                            bestOffer.getProductUrl(), null, "ABOVE_TARGET",
+                            String.format("Current verified price ₹%s is above target ₹%s",
+                                    observedPrice.stripTrailingZeros().toPlainString(),
+                                    alert.getTargetPrice().stripTrailingZeros().toPlainString()));
                 }
+
+                priceAlertRepository.save(alert);
             }
-
-            lastCycleCompletedAt = Instant.now();
-            String msg = liveProviders.isEmpty()
-                    ? "Evaluated alerts against stored offers; no live retailer API credentials configured."
-                    : "Completed scheduled monitoring cycle.";
-
-            return new MonitorRunSummary(
-                    true,
-                    false,
-                    activeAlerts.size(),
-                    alertsByProduct.size(),
-                    liveQueriesCount,
-                    alertsTriggered,
-                    notificationsSent,
-                    duplicateSuppressed,
-                    providerErrors,
-                    msg,
-                    lastCycleCompletedAt
-            );
-        } finally {
-            jobRunning.set(false);
         }
+
+        Instant completedAt = Instant.now();
+        if (updateGlobalLastChecked) {
+            lastCycleCompletedAt = completedAt;
+        }
+        String msg = liveProviders.isEmpty()
+                ? "Evaluated alerts against stored offers; no live retailer API credentials configured."
+                : "Completed monitoring cycle.";
+
+        return new MonitorRunSummary(
+                true,
+                false,
+                activeAlerts.size(),
+                alertsByProduct.size(),
+                liveQueriesCount,
+                alertsTriggered,
+                notificationsSent,
+                duplicateSuppressed,
+                providerErrors,
+                msg,
+                completedAt
+        );
     }
 
     public MonitorStatus getMonitorStatus() {

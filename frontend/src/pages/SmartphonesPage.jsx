@@ -243,7 +243,12 @@ export const SmartphonesPage = () => {
       );
       await fetchSmartphones();
     } catch (err) {
-      setSyncNotice(`Catalogue sync failed: ${err.message}`);
+      const status = err?.response?.status;
+      if (status === 401 || status === 403) {
+        setSyncNotice('Catalogue sync is restricted to authorized administrators.');
+      } else {
+        setSyncNotice(`Catalogue sync failed: ${err?.response?.data?.message || err.message}`);
+      }
     } finally {
       setSyncing(false);
     }
