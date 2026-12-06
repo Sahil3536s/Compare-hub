@@ -10,6 +10,7 @@ import com.comparehub.repository.ProductRepository;
 import com.comparehub.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -17,6 +18,7 @@ import java.math.BigDecimal;
 import java.util.List;
 
 @Slf4j
+@Profile("dev")
 @Service
 @RequiredArgsConstructor
 public class DatabaseSeedService {

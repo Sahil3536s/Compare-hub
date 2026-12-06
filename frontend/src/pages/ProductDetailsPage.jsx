@@ -6,6 +6,7 @@ import { saveProduct } from '../services/savedService';
 import { useAuth } from '../context/AuthContext';
 import Spinner from '../components/Spinner';
 import DemoBadge from '../components/shopping/DemoBadge';
+import { isReliableProductImageUrl, getCategoryPlaceholderEmoji } from '../utils/imageUtils';
 
 // Chart.js imports
 import {
@@ -61,6 +62,7 @@ export const ProductDetailsPage = () => {
   // Gallery state
   const [selectedImage, setSelectedImage] = useState(null);
   const [galleryImages, setGalleryImages] = useState([]);
+  const [heroImgFailed, setHeroImgFailed] = useState(false);
 
   // Price meter time-horizon state
   const [meterHorizon, setMeterHorizon] = useState('30D');
@@ -105,18 +107,19 @@ export const ProductDetailsPage = () => {
           setPriceMeter(data?.priceMeter || null);
           setHistoryData(data?.priceHistory || null);
 
-          // Setup gallery images
+          // Setup gallery images (only reliable, non-stock product URLs)
           const images = [];
-          if (data.imageUrl) images.push(data.imageUrl);
+          if (isReliableProductImageUrl(data.imageUrl)) images.push(data.imageUrl);
           if (data.merchantOffers) {
             data.merchantOffers.forEach((o) => {
-              if (o.imageUrl && !images.includes(o.imageUrl)) {
+              if (isReliableProductImageUrl(o.imageUrl) && !images.includes(o.imageUrl)) {
                 images.push(o.imageUrl);
               }
             });
           }
           setGalleryImages(images);
           setSelectedImage(images[0] || null);
+          setHeroImgFailed(false);
 
           // Setup variants
           if (data.specifications?.Storage) setSelectedStorage(data.specifications.Storage);
@@ -274,9 +277,23 @@ export const ProductDetailsPage = () => {
   } = productData;
 
   const rawOffers = offers.length > 0 ? offers : merchantOffers;
-  const effectiveBestPrice = currentLowestPrice || bestCurrentPrice || (rawOffers[0]?.price);
-  const primaryMerchant = cheapestMerchant || bestMerchant || rawOffers[0]?.merchant || 'Stores';
-  const primaryDealUrl = rawOffers[0]?.productUrl || '#';
+  const displayableOffers = rawOffers.filter((o) => {
+    const src = (o?.dataSource || '').toUpperCase();
+    const merchant = (o?.merchant || '').toLowerCase();
+    return (
+      src !== 'DEMO' &&
+      src !== 'UNVERIFIED' &&
+      src !== 'DUMMYJSON' &&
+      !merchant.includes('opencommerce') &&
+      !merchant.includes('demo catalog') &&
+      o?.price != null &&
+      Number(o.price) > 0
+    );
+  });
+  const verifiedLiveOffers = displayableOffers.filter((o) => o.live !== false && o.dataSource !== 'STALE');
+  const hasLiveOffers = verifiedLiveOffers.length > 0;
+  const hasVerifiedOffers = displayableOffers.length > 0;
+  const isStaleOnly = !hasLiveOffers && hasVerifiedOffers;
 
   const isDemoProduct =
     productData.live === false ||
@@ -284,9 +301,28 @@ export const ProductDetailsPage = () => {
     productData.isDemo === true ||
     (rawOffers.length > 0 && rawOffers.every((o) => !o.live || o.dataSource === 'DEMO'));
 
+  // Genuine Rating / Reviews: only when genuine data exists
+  const hasGenuineRating = hasVerifiedOffers && rating != null && Number(rating) > 0;
+  const hasGenuineReviews = hasVerifiedOffers && reviewCount != null && Number(reviewCount) > 0;
+
+  const cheapestSortedOffer = [...displayableOffers].sort(
+    (a, b) => Number(a.effectivePrice || a.price || 0) - Number(b.effectivePrice || b.price || 0)
+  )[0] || null;
+  const effectiveBestPrice = hasVerifiedOffers
+    ? (currentLowestPrice || bestCurrentPrice || cheapestSortedOffer?.price || null)
+    : null;
+  const primaryMerchant = hasVerifiedOffers
+    ? (cheapestSortedOffer?.merchant || cheapestMerchant || bestMerchant || null)
+    : null;
+  const primaryDealUrl =
+    hasVerifiedOffers && cheapestSortedOffer?.productUrl && cheapestSortedOffer.productUrl !== '#'
+      ? cheapestSortedOffer.productUrl
+      : null;
+
   // Genuine discount: only when genuinely supplied and originalPrice > effectiveBestPrice
-  const originalPrice = rawOffers[0]?.originalPrice;
+  const originalPrice = cheapestSortedOffer?.originalPrice;
   const hasGenuineDiscount =
+    hasVerifiedOffers &&
     originalPrice &&
     Number(originalPrice) > Number(effectiveBestPrice) &&
     Number(effectiveBestPrice) > 0;
@@ -294,12 +330,8 @@ export const ProductDetailsPage = () => {
     ? Math.round(((Number(originalPrice) - Number(effectiveBestPrice)) / Number(originalPrice)) * 100)
     : 0;
 
-  // Genuine Rating / Reviews: only when genuine data exists
-  const hasGenuineRating = rating != null && Number(rating) > 0;
-  const hasGenuineReviews = reviewCount != null && Number(reviewCount) > 0;
-
   // Sorted offers for Section 1 (Compare Prices)
-  const sortedOffers = [...rawOffers].sort((a, b) => {
+  const sortedOffers = [...displayableOffers].sort((a, b) => {
     if (offerSortBy === 'price_asc') {
       const priceA = Number(a.effectivePrice || a.price || 0);
       const priceB = Number(b.effectivePrice || b.price || 0);
@@ -374,8 +406,23 @@ export const ProductDetailsPage = () => {
 
   const recBadge = getRecommendationBadge();
 
-  // Price history chart data preparation
-  const pricePoints = historyData?.pricePoints || [];
+  // Price history chart data preparation (verified history records only)
+  const rawPricePoints = historyData?.pricePoints || [];
+  const pricePoints = rawPricePoints.filter((pt) => {
+    const src = (pt?.dataSource || '').toUpperCase();
+    const prov = (pt?.provenance || '').toUpperCase();
+    const merchant = (pt?.merchant || '').toLowerCase();
+    return (
+      src !== 'DEMO' &&
+      prov !== 'DEMO' &&
+      prov !== 'DEMO_DATA' &&
+      !merchant.includes('opencommerce') &&
+      !merchant.includes('demo catalog') &&
+      !merchant.includes('dummyjson') &&
+      pt?.price != null &&
+      Number(pt.price) > 0
+    );
+  });
   const chartLabels = pricePoints.map((p) => p.date || p.recordedAt?.substring(0, 10) || '');
   const chartValues = pricePoints.map((p) => Number(p.price));
   const avgLineValue = priceMeter?.historicalAverage ? Number(priceMeter.historicalAverage) : null;
@@ -497,14 +544,20 @@ export const ProductDetailsPage = () => {
             <div className="lg:col-span-4 flex flex-col items-center space-y-4">
               {/* Main Image Stage */}
               <div className="w-full bg-slate-50 border border-slate-100 rounded-2xl p-6 flex items-center justify-center min-h-[300px] max-h-[380px] aspect-square relative group overflow-hidden">
-                {selectedImage ? (
+                {isReliableProductImageUrl(selectedImage) && !heroImgFailed ? (
                   <img
                     src={selectedImage}
                     alt={name}
+                    onError={() => setHeroImgFailed(true)}
                     className="max-h-[340px] w-auto object-contain transition-transform duration-300 group-hover:scale-105"
                   />
                 ) : (
-                  <div className="text-6xl text-slate-300">📦</div>
+                  <div
+                    className="w-28 h-28 rounded-3xl bg-indigo-50 flex items-center justify-center text-6xl text-indigo-400"
+                    aria-label={`${name} placeholder`}
+                  >
+                    {getCategoryPlaceholderEmoji(category)}
+                  </div>
                 )}
                 <div className="absolute top-3 left-3">
                   {brand && (
@@ -522,7 +575,10 @@ export const ProductDetailsPage = () => {
                     <button
                       key={idx}
                       type="button"
-                      onClick={() => setSelectedImage(img)}
+                      onClick={() => {
+                        setSelectedImage(img);
+                        setHeroImgFailed(false);
+                      }}
                       className={`w-14 h-14 rounded-xl p-1.5 bg-slate-50 border transition-all shrink-0 cursor-pointer ${
                         selectedImage === img
                           ? 'border-indigo-600 ring-2 ring-indigo-500/20 shadow-xs'
@@ -544,13 +600,25 @@ export const ProductDetailsPage = () => {
               <div>
                 {/* Merchant Provider Badge */}
                 <div className="flex items-center gap-2 mb-2 flex-wrap">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-indigo-50 text-indigo-700 px-3 py-1 rounded-full border border-indigo-100">
-                    <span className="w-1.5 h-1.5 rounded-full bg-indigo-600" />
-                    Available on {primaryMerchant}
-                  </span>
-                  {rawOffers.length > 1 && (
+                  {hasLiveOffers && primaryMerchant ? (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-indigo-50 text-indigo-700 px-3 py-1 rounded-full border border-indigo-100">
+                      <span className="w-1.5 h-1.5 rounded-full bg-indigo-600" />
+                      Available on {primaryMerchant}
+                    </span>
+                  ) : isStaleOnly && primaryMerchant ? (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-amber-50 text-amber-800 px-3 py-1 rounded-full border border-amber-200">
+                      <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                      Last recorded on {primaryMerchant} (Stale)
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-slate-100 text-slate-600 px-3 py-1 rounded-full border border-slate-200">
+                      <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+                      No verified retailer offers
+                    </span>
+                  )}
+                  {displayableOffers.length > 1 && (
                     <span className="text-xs font-semibold text-slate-500">
-                      + {rawOffers.length - 1} more {rawOffers.length === 2 ? 'store' : 'stores'}
+                      + {displayableOffers.length - 1} more {displayableOffers.length === 2 ? 'store' : 'stores'}
                     </span>
                   )}
                   {isDemoProduct && <DemoBadge />}
@@ -599,13 +667,17 @@ export const ProductDetailsPage = () => {
               {/* Price Banner */}
               <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200/80 space-y-1">
                 <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider block">
-                  Best Available Price
+                  {!hasVerifiedOffers
+                    ? 'Retailer Offer Status'
+                    : isStaleOnly
+                      ? `Last Known Price${primaryMerchant ? ` (${primaryMerchant})` : ''}`
+                      : `Best Verified Price${primaryMerchant ? ` (${primaryMerchant})` : ''}`}
                 </span>
                 <div className="flex items-baseline gap-3">
-                  <span className="text-3xl font-black text-slate-900 tracking-tight">
-                    {effectiveBestPrice != null
+                  <span className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
+                    {hasVerifiedOffers && effectiveBestPrice != null
                       ? `₹${Number(effectiveBestPrice).toLocaleString('en-IN')}`
-                      : 'Check Stores'}
+                      : 'No verified offers available'}
                   </span>
                   {hasGenuineDiscount && (
                     <>
@@ -654,15 +726,28 @@ export const ProductDetailsPage = () => {
 
               {/* Primary Action Buttons */}
               <div className="space-y-2.5 pt-2">
-                <a
-                  href={primaryDealUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full py-3.5 px-5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-black rounded-xl transition duration-200 flex items-center justify-center gap-2 shadow-sm cursor-pointer"
-                >
-                  <span>Buy on {primaryMerchant}</span>
-                  <span>→</span>
-                </a>
+                {hasVerifiedOffers && primaryDealUrl && primaryMerchant ? (
+                  <a
+                    href={primaryDealUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full py-3.5 px-5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-black rounded-xl transition duration-200 flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+                  >
+                    <span>
+                      {isStaleOnly ? `View on ${primaryMerchant}` : `Buy on ${primaryMerchant}`}
+                      {effectiveBestPrice != null ? ` · ₹${Number(effectiveBestPrice).toLocaleString('en-IN')}` : ''}
+                    </span>
+                    <span>→</span>
+                  </a>
+                ) : (
+                  <a
+                    href="#compare-prices"
+                    className="w-full py-3 px-5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-sm font-bold rounded-xl transition duration-200 flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <span>Explore retailer websites</span>
+                    <span>↓</span>
+                  </a>
+                )}
 
                 <div className="flex items-center gap-2">
                   <button
@@ -748,10 +833,8 @@ export const ProductDetailsPage = () => {
                     )}
                   </div>
 
-                  {/* Visual Track Divided into 3 Zones */}
-                  <div className="relative pt-6 pb-1">
-                    {/* Score Pointer / Indicator */}
-                    {hasSufficientHistory && meterScore != null && (
+                  {hasSufficientHistory && meterScore != null ? (
+                    <div className="relative pt-6 pb-1">
                       <div
                         className="absolute top-0 transform -translate-x-1/2 transition-all duration-500 flex flex-col items-center z-10"
                         style={{ left: `${Math.max(4, Math.min(96, meterScore))}%` }}
@@ -761,97 +844,114 @@ export const ProductDetailsPage = () => {
                         </span>
                         <div className="w-0 h-0 border-l-[4px] border-l-transparent border-r-[4px] border-r-transparent border-t-[5px] border-t-white" />
                       </div>
-                    )}
 
-                    <div className="h-4 rounded-full overflow-hidden flex bg-slate-800/90 shadow-inner border border-white/10 p-0.5">
-                      <div className="w-[35%] bg-gradient-to-r from-rose-500 to-rose-400 rounded-l-full" title="Poor buying time (0-35)" />
-                      <div className="w-[34%] bg-gradient-to-r from-amber-400 to-amber-300" title="Average (36-69)" />
-                      <div className="w-[31%] bg-gradient-to-r from-emerald-400 to-emerald-500 rounded-r-full" title="Good buying time (70-100)" />
-                    </div>
+                      <div className="h-4 rounded-full overflow-hidden flex bg-slate-800/90 shadow-inner border border-white/10 p-0.5">
+                        <div className="w-[35%] bg-gradient-to-r from-rose-500 to-rose-400 rounded-l-full" title="Poor buying time (0-35)" />
+                        <div className="w-[34%] bg-gradient-to-r from-amber-400 to-amber-300" title="Average (36-69)" />
+                        <div className="w-[31%] bg-gradient-to-r from-emerald-400 to-emerald-500 rounded-r-full" title="Good buying time (70-100)" />
+                      </div>
 
-                    {/* Scale Markings: 0 ----------------- 100 */}
-                    <div className="flex justify-between items-center text-[10px] font-mono text-slate-400 mt-1 px-1">
-                      <span>0</span>
-                      <span className="text-[9px] tracking-widest text-slate-500">──────────</span>
-                      <span>50</span>
-                      <span className="text-[9px] tracking-widest text-slate-500">──────────</span>
-                      <span>100</span>
-                    </div>
+                      <div className="flex justify-between items-center text-[10px] font-mono text-slate-400 mt-1 px-1">
+                        <span>0</span>
+                        <span className="text-[9px] tracking-widest text-slate-500">──────────</span>
+                        <span>50</span>
+                        <span className="text-[9px] tracking-widest text-slate-500">──────────</span>
+                        <span>100</span>
+                      </div>
 
-                    {/* Zone Labels */}
-                    <div className="flex justify-between items-center text-[10px] font-bold text-slate-300 mt-1 px-0.5">
-                      <span className="text-rose-400">Poor buying time</span>
-                      <span className="text-amber-300">Average</span>
-                      <span className="text-emerald-400">Good buying time</span>
+                      <div className="flex justify-between items-center text-[10px] font-bold text-slate-300 mt-1 px-0.5">
+                        <span className="text-rose-400">Poor buying time</span>
+                        <span className="text-amber-300">Average</span>
+                        <span className="text-emerald-400">Good buying time</span>
+                      </div>
                     </div>
-                  </div>
+                  ) : (
+                    <div className="p-3.5 rounded-xl bg-white/5 border border-white/10 text-xs text-slate-300 leading-relaxed">
+                      Not enough verified price history yet
+                    </div>
+                  )}
                 </div>
 
                 {/* Recommendation Classification */}
-                <div className="mt-4 pt-4 border-t border-indigo-900/60 space-y-1.5">
-                  <span className="text-[10px] font-bold text-indigo-300 uppercase tracking-wider block">
-                    Our Recommendation
+                {hasSufficientHistory ? (
+                  <div className="mt-4 pt-4 border-t border-indigo-900/60 space-y-1.5">
+                    <span className="text-[10px] font-bold text-indigo-300 uppercase tracking-wider block">
+                      Our Recommendation
+                    </span>
+
+                    <div className="flex items-center gap-2">
+                      <span className={`text-xs font-black px-3 py-1 rounded-lg border ${recBadge.colorClass}`}>
+                        {recBadge.label}
+                      </span>
+                    </div>
+
+                    <p className="text-xs text-slate-300 leading-relaxed pt-1">
+                      {priceMeter.summaryText || priceMeter.advice}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="mt-4 pt-4 border-t border-indigo-900/60 space-y-1.5">
+                    <span className="text-[10px] font-bold text-indigo-300 uppercase tracking-wider block">
+                      Price Tracker Status
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold px-3 py-1 rounded-lg border bg-slate-800 text-slate-200 border-slate-700">
+                        Not enough price history yet
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-400 leading-relaxed pt-1">
+                      Verified historical averages and buying scores require at least 3 verified retailer observations.
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* REAL PRICE STATS (Only rendered when supported by verified price history) */}
+              {hasSufficientHistory && (
+                <div className="pt-3 border-t border-indigo-900/60">
+                  <span className="text-[10px] font-bold text-indigo-300 uppercase tracking-wider block mb-2">
+                    Historical Price Stats
                   </span>
 
-                  <div className="flex items-center gap-2">
-                    <span className={`text-xs font-black px-3 py-1 rounded-lg border ${recBadge.colorClass}`}>
-                      {recBadge.label}
-                    </span>
-                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div className="bg-white/5 border border-white/10 rounded-xl p-2.5">
+                      <span className="text-[10px] text-slate-400 block font-medium">Highest Price</span>
+                      <span className="font-mono font-bold text-white text-sm">
+                        {priceMeter.historicalMaximum != null || priceMeter.historicalHighest != null
+                          ? `₹${Number(priceMeter.historicalMaximum ?? priceMeter.historicalHighest).toLocaleString('en-IN')}`
+                          : 'Unavailable'}
+                      </span>
+                    </div>
 
-                  {/* Short Explanation Statement */}
-                  <p className="text-xs text-slate-300 leading-relaxed pt-1">
-                    {hasSufficientHistory
-                      ? (priceMeter.summaryText || priceMeter.advice)
-                      : 'Not enough price history yet'}
-                  </p>
-                </div>
-              </div>
+                    <div className="bg-white/5 border border-white/10 rounded-xl p-2.5">
+                      <span className="text-[10px] text-slate-400 block font-medium">Average Price</span>
+                      <span className="font-mono font-bold text-white text-sm">
+                        {priceMeter.historicalAverage != null
+                          ? `₹${Number(priceMeter.historicalAverage).toLocaleString('en-IN')}`
+                          : 'Unavailable'}
+                      </span>
+                    </div>
 
-              {/* REAL PRICE STATS (All strictly from ProductPriceHistory database records) */}
-              <div className="pt-3 border-t border-indigo-900/60">
-                <span className="text-[10px] font-bold text-indigo-300 uppercase tracking-wider block mb-2">
-                  Historical Price Stats
-                </span>
+                    <div className="bg-white/5 border border-white/10 rounded-xl p-2.5">
+                      <span className="text-[10px] text-slate-400 block font-medium">Lowest Price</span>
+                      <span className="font-mono font-bold text-emerald-400 text-sm">
+                        {priceMeter.historicalMinimum != null || priceMeter.historicalLowest != null
+                          ? `₹${Number(priceMeter.historicalMinimum ?? priceMeter.historicalLowest).toLocaleString('en-IN')}`
+                          : 'Unavailable'}
+                      </span>
+                    </div>
 
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  <div className="bg-white/5 border border-white/10 rounded-xl p-2.5">
-                    <span className="text-[10px] text-slate-400 block font-medium">Highest Price</span>
-                    <span className="font-mono font-bold text-white text-sm">
-                      {hasSufficientHistory && (priceMeter.historicalMaximum != null || priceMeter.historicalHighest != null)
-                        ? `₹${Number(priceMeter.historicalMaximum ?? priceMeter.historicalHighest).toLocaleString('en-IN')}`
-                        : '—'}
-                    </span>
-                  </div>
-
-                  <div className="bg-white/5 border border-white/10 rounded-xl p-2.5">
-                    <span className="text-[10px] text-slate-400 block font-medium">Average Price</span>
-                    <span className="font-mono font-bold text-white text-sm">
-                      {hasSufficientHistory && priceMeter.historicalAverage != null
-                        ? `₹${Number(priceMeter.historicalAverage).toLocaleString('en-IN')}`
-                        : '—'}
-                    </span>
-                  </div>
-
-                  <div className="bg-white/5 border border-white/10 rounded-xl p-2.5">
-                    <span className="text-[10px] text-slate-400 block font-medium">Lowest Price</span>
-                    <span className="font-mono font-bold text-emerald-400 text-sm">
-                      {hasSufficientHistory && (priceMeter.historicalMinimum != null || priceMeter.historicalLowest != null)
-                        ? `₹${Number(priceMeter.historicalMinimum ?? priceMeter.historicalLowest).toLocaleString('en-IN')}`
-                        : '—'}
-                    </span>
-                  </div>
-
-                  <div className="bg-white/5 border border-white/10 rounded-xl p-2.5">
-                    <span className="text-[10px] text-slate-400 block font-medium">Current Price</span>
-                    <span className="font-mono font-bold text-indigo-200 text-sm">
-                      {effectiveBestPrice != null
-                        ? `₹${Number(effectiveBestPrice).toLocaleString('en-IN')}`
-                        : '—'}
-                    </span>
+                    <div className="bg-white/5 border border-white/10 rounded-xl p-2.5">
+                      <span className="text-[10px] text-slate-400 block font-medium">Current Price</span>
+                      <span className="font-mono font-bold text-indigo-200 text-sm">
+                        {effectiveBestPrice != null
+                          ? `₹${Number(effectiveBestPrice).toLocaleString('en-IN')}`
+                          : 'Unavailable'}
+                      </span>
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
             </div>
           </div>
         </section>
@@ -875,7 +975,7 @@ export const ProductDetailsPage = () => {
                 <span className="text-xl">🏪</span>
                 <h2 className="text-xl font-black text-slate-900">Compare Merchant Prices</h2>
                 <span className="text-xs font-bold bg-indigo-50 text-indigo-700 px-2.5 py-0.5 rounded-full border border-indigo-100">
-                  {rawOffers.length} Store Offers
+                  {sortedOffers.length} {sortedOffers.length === 1 ? 'Verified Offer' : 'Verified Offers'}
                 </span>
               </div>
               <p className="text-xs sm:text-sm text-slate-500 mt-1">
@@ -902,10 +1002,38 @@ export const ProductDetailsPage = () => {
           </div>
 
           <div className="space-y-3">
+            {sortedOffers.length === 0 && (
+              <div className="p-6 rounded-2xl bg-slate-50 border border-dashed border-slate-200 text-center space-y-3">
+                <div className="text-sm font-bold text-slate-700">No verified offers available</div>
+                <p className="text-xs text-slate-500 max-w-lg mx-auto">
+                  Live retailer pricing is currently unavailable because no authorized merchant feed has returned a verified offer for this model. You can search for this product directly on Indian retailers:
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  {[
+                    { name: 'Amazon India', url: `https://www.amazon.in/s?k=${encodeURIComponent(name || '')}` },
+                    { name: 'Flipkart', url: `https://www.flipkart.com/search?q=${encodeURIComponent(name || '')}` },
+                    { name: 'Croma', url: `https://www.croma.com/searchB?q=${encodeURIComponent(name || '')}%3Arelevance` },
+                    { name: 'Reliance Digital', url: `https://www.reliancedigital.in/search?q=${encodeURIComponent(name || '')}` },
+                    { name: 'Vijay Sales', url: `https://www.vijaysales.com/search/${encodeURIComponent(name || '')}` },
+                  ].map((r) => (
+                    <a
+                      key={r.name}
+                      href={r.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:border-indigo-300 hover:text-indigo-700 text-xs font-semibold text-slate-700 transition"
+                    >
+                      Search on {r.name} ↗
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
             {sortedOffers.map((offer, idx) => {
               const isCheapestOffer = idx === 0 && offerSortBy === 'price_asc';
               const offerPrice = Number(offer.effectivePrice || offer.price || 0);
-              const isDemo = !offer.live || offer.dataSource === 'DEMO';
+              const isStaleOffer = offer.dataSource === 'STALE' || offer.live === false;
+              const isDemo = offer.dataSource === 'DEMO';
 
               return (
                 <div
@@ -927,6 +1055,11 @@ export const ProductDetailsPage = () => {
                         {isCheapestOffer && (
                           <span className="bg-emerald-600 text-white text-[10px] font-black uppercase px-2 py-0.5 rounded-full shadow-2xs">
                             Cheapest Deal
+                          </span>
+                        )}
+                        {isStaleOffer && !isDemo && (
+                          <span className="bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                            Last known price
                           </span>
                         )}
                         {isDemo && <DemoBadge />}
@@ -1040,7 +1173,7 @@ export const ProductDetailsPage = () => {
                 <span className="text-3xl mb-2">⏱️</span>
                 <h3 className="font-bold text-slate-700 text-sm">Price tracking has just started for this product.</h3>
                 <p className="text-xs text-slate-500 max-w-sm mt-1">
-                  We are now polling stores regularly. Verified trend curves will be plotted as price points accumulate.
+                  Not enough verified price history yet. Verified trend curves will appear once authorized retailer observations accumulate.
                 </p>
               </div>
             ) : pricePoints.length < 3 ? (
@@ -1048,7 +1181,7 @@ export const ProductDetailsPage = () => {
                 <span className="text-3xl mb-2">📊</span>
                 <h3 className="font-bold text-slate-700 text-sm">Not enough price history yet.</h3>
                 <p className="text-xs text-slate-500 max-w-sm mt-1">
-                  At least 3 price points are required to plot an authentic price trend. We are accumulating more data points.
+                  Not enough verified price history yet. At least 3 verified observations are required to plot an authentic price trend.
                 </p>
               </div>
             ) : (
@@ -1113,7 +1246,187 @@ export const ProductDetailsPage = () => {
         {/* ------------------------------------------------------------------------- */}
         {/* 4. PRODUCT SPECIFICATIONS                                                 */}
         {/* ------------------------------------------------------------------------- */}
-        {specifications && Object.keys(specifications).length > 0 && (
+        {productData?.smartphoneSpecs && (
+          <section id="smartphone-specifications" className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 sm:p-8 space-y-6">
+            <div className="border-b border-slate-100 pb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xl">📱</span>
+                  <h2 className="text-xl font-black text-slate-900">Smartphone Specifications</h2>
+                </div>
+                <p className="text-xs sm:text-sm text-slate-500 mt-1">
+                  Structured hardware, display, camera, battery, and connectivity details.
+                </p>
+              </div>
+              {productData.smartphoneSpecs.productSource && (
+                <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600">
+                  Source: {productData.smartphoneSpecs.productSource}
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              {[
+                {
+                  title: 'Display',
+                  items: [
+                    ['Display Size', productData.smartphoneSpecs.displaySizeInches ? `${productData.smartphoneSpecs.displaySizeInches} inches` : null],
+                    ['Technology', productData.smartphoneSpecs.displayTechnology],
+                    ['Resolution', productData.smartphoneSpecs.displayResolution],
+                    ['Refresh Rate', productData.smartphoneSpecs.refreshRateHz ? `${productData.smartphoneSpecs.refreshRateHz} Hz` : null],
+                    ['Peak Brightness', productData.smartphoneSpecs.peakBrightnessNits ? `${productData.smartphoneSpecs.peakBrightnessNits} nits` : null],
+                  ],
+                },
+                {
+                  title: 'Processor & Memory',
+                  items: [
+                    ['Processor', productData.smartphoneSpecs.processor],
+                    ['Chipset', productData.smartphoneSpecs.chipset],
+                    ['GPU', productData.smartphoneSpecs.gpu],
+                    ['RAM', productData.smartphoneSpecs.ram],
+                    ['Internal Storage', productData.smartphoneSpecs.storage],
+                  ],
+                },
+                {
+                  title: 'Camera',
+                  items: [
+                    ['Rear Camera', productData.smartphoneSpecs.rearCamera],
+                    ['Front Camera', productData.smartphoneSpecs.frontCamera],
+                    ['Video Recording', productData.smartphoneSpecs.videoRecording],
+                  ],
+                },
+                {
+                  title: 'Battery & Charging',
+                  items: [
+                    ['Battery Capacity', productData.smartphoneSpecs.batteryCapacityMah ? `${productData.smartphoneSpecs.batteryCapacityMah} mAh` : null],
+                    ['Wired Charging', productData.smartphoneSpecs.wiredChargingW ? `${productData.smartphoneSpecs.wiredChargingW}W` : null],
+                    ['Wireless Charging', productData.smartphoneSpecs.wirelessCharging != null ? (productData.smartphoneSpecs.wirelessCharging ? 'Yes' : 'No') : null],
+                  ],
+                },
+                {
+                  title: 'Software & Connectivity',
+                  items: [
+                    ['Operating System', productData.smartphoneSpecs.operatingSystem],
+                    ['Network / 5G', productData.smartphoneSpecs.networkType || (productData.smartphoneSpecs.fiveGSupport ? '5G' : null)],
+                    ['Wi-Fi', productData.smartphoneSpecs.wifiSpec],
+                    ['Bluetooth', productData.smartphoneSpecs.bluetoothSpec],
+                    ['USB Type', productData.smartphoneSpecs.usbType],
+                  ],
+                },
+                {
+                  title: 'Physical & Identity',
+                  items: [
+                    ['Model', productData.smartphoneSpecs.model],
+                    ['Model Number', productData.smartphoneSpecs.modelNumber],
+                    ['Variant', productData.smartphoneSpecs.variant],
+                    ['Colour', productData.smartphoneSpecs.color],
+                    ['Launch Year', productData.smartphoneSpecs.launchYear],
+                    ['Dimensions', productData.smartphoneSpecs.dimensions],
+                    ['Weight', productData.smartphoneSpecs.weightGrams ? `${productData.smartphoneSpecs.weightGrams} g` : null],
+                    ['Water Resistance', productData.smartphoneSpecs.waterResistance],
+                  ],
+                },
+              ].map((group) => (
+                <div key={group.title} className="bg-slate-50/70 rounded-2xl border border-slate-100 p-4 space-y-2.5">
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-indigo-600">{group.title}</h3>
+                  <div className="divide-y divide-slate-200/60">
+                    {group.items.map(([label, val]) => (
+                      <div key={label} className="py-1.5 flex items-center justify-between gap-3 text-xs">
+                        <span className="text-slate-500 font-medium">{label}</span>
+                        <span className={val ? 'text-slate-900 font-bold text-right' : 'text-slate-400 italic text-right'}>
+                          {val || 'Not available'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {productData?.laptopSpecs && (
+          <section id="laptop-specifications" className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 sm:p-8 space-y-6">
+            <div className="border-b border-slate-100 pb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xl">💻</span>
+                  <h2 className="text-xl font-black text-slate-900">Laptop Specifications</h2>
+                </div>
+                <p className="text-xs sm:text-sm text-slate-500 mt-1">
+                  Structured processor, graphics, memory, display, battery, and port details.
+                </p>
+              </div>
+              {productData.laptopSpecs.productSource && (
+                <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600">
+                  Source: {productData.laptopSpecs.productSource}
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              {[
+                {
+                  title: 'Processor & Graphics',
+                  items: [
+                    ['Processor Brand', productData.laptopSpecs.processorManufacturer],
+                    ['Processor Model', productData.laptopSpecs.processorModel],
+                    ['CPU Generation', productData.laptopSpecs.processorGeneration],
+                    ['CPU Cores', productData.laptopSpecs.cpuCores ? `${productData.laptopSpecs.cpuCores} cores` : null],
+                    ['GPU Model', productData.laptopSpecs.gpuModel],
+                    ['GPU Type', productData.laptopSpecs.gpuType],
+                  ],
+                },
+                {
+                  title: 'Memory & Storage',
+                  items: [
+                    ['RAM', productData.laptopSpecs.ramGb ? `${productData.laptopSpecs.ramGb}GB${productData.laptopSpecs.ramType ? ` ${productData.laptopSpecs.ramType}` : ''}` : null],
+                    ['RAM Upgradeable', productData.laptopSpecs.ramUpgradeable != null ? (productData.laptopSpecs.ramUpgradeable ? 'Yes' : 'No') : null],
+                    ['Storage', productData.laptopSpecs.storageGb ? `${productData.laptopSpecs.storageGb >= 1024 && productData.laptopSpecs.storageGb % 1024 === 0 ? (productData.laptopSpecs.storageGb / 1024) + 'TB' : productData.laptopSpecs.storageGb + 'GB'}${productData.laptopSpecs.storageType ? ` ${productData.laptopSpecs.storageType}` : ''}` : null],
+                    ['Storage Interface', productData.laptopSpecs.storageInterface],
+                  ],
+                },
+                {
+                  title: 'Display',
+                  items: [
+                    ['Screen Size', productData.laptopSpecs.screenSizeInches ? `${productData.laptopSpecs.screenSizeInches} inches` : null],
+                    ['Resolution', productData.laptopSpecs.displayResolution],
+                    ['Technology', productData.laptopSpecs.displayTechnology],
+                    ['Refresh Rate', productData.laptopSpecs.refreshRateHz ? `${productData.laptopSpecs.refreshRateHz} Hz` : null],
+                    ['Touchscreen', productData.laptopSpecs.touchscreen != null ? (productData.laptopSpecs.touchscreen ? 'Yes' : 'No') : null],
+                  ],
+                },
+                {
+                  title: 'Battery, Ports & OS',
+                  items: [
+                    ['Battery Capacity', productData.laptopSpecs.batteryCapacityWh ? `${productData.laptopSpecs.batteryCapacityWh} Wh` : null],
+                    ['Weight', productData.laptopSpecs.weightKg ? `${productData.laptopSpecs.weightKg} kg` : null],
+                    ['Operating System', productData.laptopSpecs.operatingSystem],
+                    ['Wi-Fi', productData.laptopSpecs.wifiStandard],
+                    ['HDMI', productData.laptopSpecs.hdmiPort],
+                    ['Launch Year', productData.laptopSpecs.launchYear],
+                  ],
+                },
+              ].map((group) => (
+                <div key={group.title} className="bg-slate-50/70 rounded-2xl border border-slate-100 p-4 space-y-2.5">
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-indigo-600">{group.title}</h3>
+                  <div className="divide-y divide-slate-200/60">
+                    {group.items.map(([label, val]) => (
+                      <div key={label} className="py-1.5 flex items-center justify-between gap-3 text-xs">
+                        <span className="text-slate-500 font-medium">{label}</span>
+                        <span className={val ? 'text-slate-900 font-bold text-right' : 'text-slate-400 italic text-right'}>
+                          {val || 'Not available'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {!productData?.smartphoneSpecs && !productData?.laptopSpecs && specifications && Object.keys(specifications).length > 0 && (
           <section id="specifications" className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 sm:p-8 space-y-6">
             <div className="border-b border-slate-100 pb-4">
               <div className="flex items-center gap-2">
@@ -1163,7 +1476,7 @@ export const ProductDetailsPage = () => {
                   className="bg-slate-50 hover:bg-white rounded-2xl border border-slate-200 p-4 transition-all duration-200 hover:shadow-md cursor-pointer group flex flex-col justify-between"
                 >
                   <div className="flex flex-col items-center mb-3">
-                    {alt.imageUrl ? (
+                    {isReliableProductImageUrl(alt.imageUrl) ? (
                       <img
                         src={alt.imageUrl}
                         alt={alt.name}
@@ -1215,16 +1528,24 @@ export const ProductDetailsPage = () => {
                 🔔
               </div>
               <div>
-                <h3 className="text-lg font-black text-slate-900">Set Price Drop Alert</h3>
-                <p className="text-xs text-slate-500">Instant notification when prices fall below target.</p>
+                <h3 className="text-lg font-black text-slate-900">Set Target Price Alert</h3>
+                <p className="text-xs text-slate-500">Save a target price to your CompareHub account alerts.</p>
               </div>
             </div>
 
+            {!hasLiveOffers && (
+              <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 leading-relaxed">
+                Live background price monitoring is currently unavailable because no active retailer API feed is connected. Your target price will still be saved to your account.
+              </div>
+            )}
+
             {alertSuccess ? (
               <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 text-center text-emerald-800 space-y-2">
-                <span className="text-3xl">🎉</span>
-                <p className="font-bold text-sm">Alert Created Successfully!</p>
-                <p className="text-xs text-emerald-700">We are monitoring this product for your target price.</p>
+                <span className="text-3xl">🔔</span>
+                <p className="font-bold text-sm">Target Price Saved!</p>
+                <p className="text-xs text-emerald-700">
+                  Your target price alert is saved in your account database. Automatic live notifications require an active retailer monitoring feed.
+                </p>
               </div>
             ) : (
               <form onSubmit={handleCreateAlert} className="space-y-4">
@@ -1240,8 +1561,10 @@ export const ProductDetailsPage = () => {
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-slate-900 font-bold focus:outline-hidden focus:ring-2 focus:ring-indigo-500"
                     required
                   />
-                  <span className="text-[11px] text-slate-400 mt-1 block">
-                    Current lowest price: ₹{Number(effectiveBestPrice || 0).toLocaleString('en-IN')}
+                  <span className="text-[11px] text-slate-500 mt-1 block">
+                    {effectiveBestPrice != null
+                      ? `Current verified price: ₹${Number(effectiveBestPrice).toLocaleString('en-IN')}`
+                      : 'Live price currently unavailable'}
                   </span>
                 </div>
 

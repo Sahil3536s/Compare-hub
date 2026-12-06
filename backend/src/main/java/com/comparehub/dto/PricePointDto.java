@@ -18,4 +18,7 @@ public class PricePointDto {
     private BigDecimal price;
     private String merchant;
     private Instant recordedAt;
+    private String dataSource;
+    private String provenance;
+    private Boolean isLive;
 }

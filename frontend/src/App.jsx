@@ -4,11 +4,16 @@ import { AppProvider } from './context/AppContext';
 import { AuthProvider } from './context/AuthContext';
 import MainLayout from './layouts/MainLayout';
 import HomePage from './pages/HomePage';
+import CompareLandingPage from './pages/CompareLandingPage';
 import ShoppingPage from './pages/ShoppingPage';
+import SmartphonesPage from './pages/SmartphonesPage';
+import LaptopsPage from './pages/LaptopsPage';
 import SmartCartPage from './pages/SmartCartPage';
 import FlightsPage from './pages/FlightsPage';
 import RidesPage from './pages/RidesPage';
 import AlertsPage from './pages/AlertsPage';
+import AccountSettingsPage from './pages/AccountSettingsPage';
+import VerifyEmailPage from './pages/VerifyEmailPage';
 import SavedPage from './pages/SavedPage';
 import DashboardPage from './pages/DashboardPage';
 import HistoryPage from './pages/HistoryPage';
@@ -34,7 +39,10 @@ function App() {
             <Routes>
               <Route path={ROUTES.HOME} element={<MainLayout />}>
                 <Route index element={<HomePage />} />
+                <Route path="compare" element={<CompareLandingPage />} />
                 <Route path="shopping" element={<ShoppingPage />} />
+                <Route path="smartphones" element={<SmartphonesPage />} />
+                <Route path="laptops" element={<LaptopsPage />} />
                 <Route path="search" element={<ShoppingPage />} />
                 <Route path="products/:productId" element={<ProductDetailsPage />} />
                 <Route path="smart-cart" element={<SmartCartPage />} />
@@ -44,6 +52,8 @@ function App() {
                 <Route path="flights" element={<FlightsPage />} />
                 <Route path="rides" element={<RidesPage />} />
                 <Route path="alerts" element={<AlertsPage />} />
+                <Route path="settings" element={<AccountSettingsPage />} />
+                <Route path="verify-email" element={<VerifyEmailPage />} />
                 <Route path="saved" element={<SavedPage />} />
                 <Route path="dashboard" element={<DashboardPage />} />
                 <Route path="savings" element={<SavingsDashboardPage />} />

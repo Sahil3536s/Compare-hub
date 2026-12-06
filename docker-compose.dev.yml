@@ -1,0 +1,6 @@
+# Local Docker development override — explicitly activates the 'dev' Spring profile.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+services:
+  backend:
+    environment:
+      SPRING_PROFILES_ACTIVE: dev

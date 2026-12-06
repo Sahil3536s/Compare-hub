@@ -195,6 +195,10 @@ private PurchaseTimingService purchaseTimingService;
                 .productUrl("https://amazon.in/iphone15")
                 .inStock(true)
                 .rating(new BigDecimal("4.6"))
+                .dataSource("AMAZON_LIVE")
+                .verificationStatus("VERIFIED_LIVE")
+                .isVerified(true)
+                .lastVerifiedAt(Instant.now())
                 .build();
 
         MerchantOffer offer2 = MerchantOffer.builder()
@@ -205,6 +209,10 @@ private PurchaseTimingService purchaseTimingService;
                 .productUrl("https://flipkart.com/iphone15")
                 .inStock(true)
                 .rating(new BigDecimal("4.5"))
+                .dataSource("FLIPKART_LIVE")
+                .verificationStatus("VERIFIED_LIVE")
+                .isVerified(true)
+                .lastVerifiedAt(Instant.now())
                 .build();
 
         when(productRepository.findByIdWithOffers(productId)).thenReturn(Optional.of(product));

@@ -20,4 +20,6 @@ public interface PriceAlertService {
     void deleteAlert(Long alertId);
 
     void deleteAlert(Long userId, Long alertId);
+
+    java.util.Map<String, Object> updateUserNotificationPreferences(Long userId, Boolean emailAlertsConsent, Boolean pushAlertsConsent);
 }

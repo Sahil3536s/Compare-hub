@@ -158,4 +158,31 @@ class PriceHistoryServiceTest {
         assertEquals(true, saved.getIsLive());
         assertEquals("VERIFIED_LIVE", saved.getProvenance());
     }
+
+    @Test
+    void shouldExcludeDemoAndOpenCommerceRecordsFromPriceMeterAndHistory() {
+        Product product = Product.builder().id(9L).name("Samsung Galaxy S24 Ultra").build();
+        when(productRepository.findById(9L)).thenReturn(Optional.of(product));
+
+        Instant now = Instant.now();
+        List<ProductPriceHistory> demoHistory = List.of(
+                ProductPriceHistory.builder().product(product).merchant("Amazon").dataSource("DEMO").provenance("DEMO").price(new BigDecimal("121999")).recordedAt(now.minus(10, ChronoUnit.DAYS)).build(),
+                ProductPriceHistory.builder().product(product).merchant("OpenCommerce Live").dataSource("LIVE").provenance("VERIFIED_LIVE").price(new BigDecimal("25049")).recordedAt(now.minus(5, ChronoUnit.DAYS)).build(),
+                ProductPriceHistory.builder().product(product).merchant("Flipkart").dataSource("DEMO").provenance("DEMO").price(new BigDecimal("119999")).recordedAt(now.minus(1, ChronoUnit.DAYS)).build()
+        );
+
+        when(priceHistoryRepository.findByProductIdAndRecordedAtGreaterThanEqualOrderByRecordedAtAsc(eq(9L), any(Instant.class)))
+                .thenReturn(demoHistory);
+
+        ProductPriceHistoryResponseDto histDto = priceHistoryService.getPriceHistory(9L, "30D");
+        assertTrue(histDto.getPricePoints().isEmpty());
+
+        var meterDto = priceHistoryService.calculatePriceMeter(9L, null, "30D");
+        assertEquals("INSUFFICIENT_DATA", meterDto.getClassification());
+        assertFalse(Boolean.TRUE.equals(meterDto.getHasSufficientData()));
+        assertNull(meterDto.getScore());
+        assertNull(meterDto.getHistoricalMinimum());
+        assertNull(meterDto.getHistoricalAverage());
+        assertNull(meterDto.getHistoricalMaximum());
+    }
 }

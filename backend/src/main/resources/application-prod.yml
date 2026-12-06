@@ -26,6 +26,18 @@ spring:
     baseline-on-migrate: true
     validate-on-migrate: true
 
+  mail:
+    host: ${SPRING_MAIL_HOST:}
+    port: ${SPRING_MAIL_PORT:587}
+    username: ${SPRING_MAIL_USERNAME:}
+    password: ${SPRING_MAIL_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: ${SPRING_MAIL_SMTP_AUTH:true}
+          starttls:
+            enable: ${SPRING_MAIL_STARTTLS:true}
+
   data:
     redis:
       host: ${REDIS_HOST:localhost}
@@ -48,8 +60,12 @@ app:
   providers:
     amazon:
       enabled: ${PROVIDER_AMAZON_ENABLED:true}
-      api-key: ${AMAZON_API_KEY:}
-      api-url: ${AMAZON_API_URL:https://api.amazon.com/affiliate/v1}
+      credential-id: ${AMAZON_CREDENTIAL_ID:}
+      credential-secret: ${AMAZON_CREDENTIAL_SECRET:}
+      partner-tag: ${AMAZON_PARTNER_TAG:}
+      token-url: ${AMAZON_TOKEN_URL:https://creatorsapi.amazon/auth/o2/token}
+      api-url: ${AMAZON_API_URL:https://creatorsapi.amazon/catalog/v1/searchItems}
+      min-interval-ms: ${AMAZON_MIN_INTERVAL_MS:1100}
       timeout-ms: ${AMAZON_TIMEOUT_MS:4000}
     flipkart:
       enabled: ${PROVIDER_FLIPKART_ENABLED:true}
@@ -70,3 +86,20 @@ app:
       api-key: ${AVIATIONSTACK_API_KEY:}
       api-url: ${AVIATIONSTACK_API_URL:https://api.aviationstack.com/v1/flights}
       timeout-ms: ${AVIATIONSTACK_TIMEOUT_MS:4000}
+
+  alerts:
+    monitoring:
+      enabled: ${PRICE_ALERT_MONITOR_ENABLED:true}
+      cron: ${PRICE_ALERT_MONITOR_CRON:0 */15 * * * *}
+      provider-cooldown-ms: ${PRICE_ALERT_PROVIDER_COOLDOWN_MS:1200}
+
+  notifications:
+    email:
+      enabled: ${EMAIL_NOTIFICATIONS_ENABLED:false}
+      from: ${EMAIL_NOTIFICATIONS_FROM:alerts@comparehub.local}
+      max-retries: ${EMAIL_NOTIFICATIONS_MAX_RETRIES:2}
+    push:
+      enabled: ${PUSH_NOTIFICATIONS_ENABLED:false}
+
+  frontend:
+    base-url: ${APP_FRONTEND_URL:http://localhost:3000}

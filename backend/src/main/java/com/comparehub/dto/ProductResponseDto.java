@@ -22,6 +22,8 @@ public class ProductResponseDto {
     private String imageUrl;
     private Instant createdAt;
     private BigDecimal lowestPrice;
+    private Integer verifiedOfferCount;
+    private Boolean catalogueOnly;
     @Builder.Default
     private List<MerchantOfferResponseDto> offers = new ArrayList<>();
 }

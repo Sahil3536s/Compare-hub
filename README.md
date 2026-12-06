@@ -76,14 +76,14 @@
 | Variable | Description | Default / Example |
 | :--- | :--- | :--- |
 | `PORT` | Server HTTP port | `8080` |
-| `SPRING_PROFILES_ACTIVE` | Active Spring profile (`dev` or `prod`) | `dev` |
+| `SPRING_PROFILES_ACTIVE` | Active Spring profile (`dev` or `prod`; required explicitly, no `dev` default) | `dev` (local) / `prod` (production) |
 | `DB_URL` / `DATABASE_URL` | PostgreSQL JDBC connection URL | `jdbc:postgresql://localhost:5432/comparehub` |
 | `DB_USERNAME` | Database username | `postgres` |
 | `DB_PASSWORD` | Database password | `postgres` |
 | `REDIS_HOST` | Redis host | `localhost` |
 | `REDIS_PORT` | Redis port | `6379` |
 | `REDIS_ENABLED` | Enable/disable Redis caching | `true` |
-| `JWT_SECRET` | 256-bit hexadecimal signing key | `404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970` |
+| `JWT_SECRET` | Random 256-bit signing key (required across all profiles, no fallback) | `<your-random-256-bit-secret>` |
 | `CORS_ALLOWED_ORIGINS` | Comma-separated allowed frontend origins | `http://localhost:5173,http://localhost:3000` |
 
 #### Frontend (`frontend/.env`):
@@ -105,7 +105,7 @@
    ```
 3. Run Spring Boot application (Flyway migrations will run automatically):
    ```powershell
-   .\mvnw.cmd spring-boot:run
+   $env:SPRING_PROFILES_ACTIVE="dev"; .\mvnw.cmd spring-boot:run
    ```
 4. Verify backend health endpoint:
    ```bash
@@ -163,7 +163,7 @@ docker compose up -d --build
 
 Run the entire platform (PostgreSQL, Redis, Backend, Frontend) with a single command:
 ```bash
-docker-compose up --build
+docker compose up --build   # uses 'prod' profile; add -f docker-compose.dev.yml for 'dev'
 ```
 - Frontend: `http://localhost:3000`
 - Backend API: `http://localhost:8080`
@@ -249,7 +249,7 @@ npm run build
 
 #### Option B: Native Maven / Java 21
 1. **Build Command**: `./mvnw clean package -DskipTests`
-2. **Start Command**: `java -jar target/*.jar`
+2. **Start Command**: `SPRING_PROFILES_ACTIVE=prod java -jar target/*.jar`
 
 ---
 
@@ -272,6 +272,39 @@ npm run build
 - [x] **Resilient Fallbacks**: Third-party provider timeouts and circuit breakers prevent cascade failures.
 - [x] **No Java Stack Traces**: Centralized exception handler sanitizes all API error responses.
 - [x] **Security Headers**: HSTS, CSP, X-Frame-Options: DENY, X-Content-Type-Options: nosniff.
+
+---
+
+## 📱 Smartphones Category & Catalogue Synchronization
+
+### Accessing Smartphones
+- **Frontend UI**: Open http://localhost:3000/smartphones (or click **Smartphones** in the navigation bar / homepage categories).
+- **Backend API**:
+  - GET /api/smartphones — Search, dynamic facets, specification filters, price filters, sorting, and pagination.
+  - GET /api/smartphones/compare?ids=1,2,3 — Side-by-side comparison of 2–4 smartphones.
+  - GET /api/smartphones/recommendations — Budget & hardware-based recommendations with explanations.
+  - GET /api/smartphones/sources — Live status of configured catalogue sources.
+  - POST /api/smartphones/catalogue/sync?q=<query>&limit=<n> — Idempotent sync from configured sources.
+
+### Catalogue Data Sources
+1. **Wikidata SPARQL (WIKIDATA)**:
+   - Enabled by default (pp.catalogue.wikidata.enabled=true).
+   - Uses the public Wikidata SPARQL endpoint (https://query.wikidata.org/sparql) under the **CC0 1.0 Public Domain** license. No API key is required.
+   - Records are deduplicated idempotently using (product_source, source_product_id) and strict canonical keys (canonical_key). Catalogue-only smartphones work without merchant_offers.
+2. **TechSpecs API (TECHSPECS)** *(Optional, Credential-Gated)*:
+   - Integration boundary for TechSpecs API v5 (https://api.techspecs.io/v5).
+   - Inactive until TECHSPECS_API_KEY is provided in the environment.
+
+### Inspecting Flyway Migrations
+Flyway migrations (V1 through V11, including V11__smartphone_catalogue_specs.sql) run automatically on backend startup. To inspect applied migrations in Docker PostgreSQL:
+`powershell
+docker compose exec -T postgres psql -U postgres -d comparehub -c "SELECT installed_rank, version, description, success FROM flyway_schema_history ORDER BY installed_rank;"
+`
+
+### Running Tests
+- **Backend**: cd backend; .\mvnw.cmd test
+- **Frontend**: cd frontend; npm run test:run
+- **Frontend Production Build**: cd frontend; npm run build
 
 ---
 

@@ -29,7 +29,13 @@ public class RateLimitingFilter extends OncePerRequestFilter {
 
     private static final int SEARCH_LIMIT_PER_MINUTE = 30;
     private static final int AUTH_LIMIT_PER_MINUTE = 10;
+    private static final int CATALOGUE_SYNC_LIMIT_PER_MINUTE = 3;
+    private static final int ALERT_CHECK_LIMIT_PER_MINUTE = 5;
     private static final int DEFAULT_LIMIT_PER_MINUTE = 120;
+
+    public void resetCounters() {
+        requestCounters.clear();
+    }
 
     private static class RequestCounter {
         final long windowStart;
@@ -73,7 +79,16 @@ public class RateLimitingFilter extends OncePerRequestFilter {
     }
 
     private int getMaxAllowedRequests(String path) {
-        if (path.contains("/api/auth/login")) {
+        if (path.contains("/catalogue/sync") || path.contains("/catalogue/import")) {
+            return CATALOGUE_SYNC_LIMIT_PER_MINUTE;
+        }
+        if (path.contains("/api/alerts/check-now") || path.contains("/api/alerts/admin/check-now")) {
+            return ALERT_CHECK_LIMIT_PER_MINUTE;
+        }
+        if (path.contains("/api/auth/login") ||
+            path.contains("/api/auth/register") ||
+            path.contains("/api/auth/verify-email") ||
+            path.contains("/api/auth/unsubscribe")) {
             return AUTH_LIMIT_PER_MINUTE;
         }
         if (path.contains("/api/products/search") ||
@@ -106,7 +121,13 @@ public class RateLimitingFilter extends OncePerRequestFilter {
     }
 
     private String getEndpointBucket(String path) {
+        if (path.contains("/catalogue/sync") || path.contains("/catalogue/import")) return "catalogue_sync";
+        if (path.contains("/api/alerts/admin/check-now")) return "alerts_admin_check";
+        if (path.contains("/api/alerts/check-now")) return "alerts_user_check";
         if (path.contains("/api/auth/login")) return "auth_login";
+        if (path.contains("/api/auth/register")) return "auth_register";
+        if (path.contains("/api/auth/verify-email")) return "auth_verify_email";
+        if (path.contains("/api/auth/unsubscribe")) return "auth_unsubscribe";
         if (path.contains("/api/products/search")) return "search_products";
         if (path.contains("/api/flights/search")) return "search_flights";
         if (path.contains("/api/rides/compare")) return "search_rides";

@@ -2,7 +2,9 @@ package com.comparehub.security;
 
 import io.jsonwebtoken.*;
 import io.jsonwebtoken.io.Decoders;
+import io.jsonwebtoken.io.DecodingException;
 import io.jsonwebtoken.security.Keys;
+import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.Authentication;
@@ -16,20 +18,38 @@ import java.util.Date;
 @Component
 public class JwtTokenProvider {
 
-    @Value("${app.jwt.secret:404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970}")
+    private static final int MIN_SECRET_BYTES = 32;
+
+    @Value("${app.jwt.secret}")
     private String jwtSecret;
 
     @Value("${app.jwt.expiration-ms:86400000}") // 24 hours default
     private long jwtExpirationMs;
 
-    private SecretKey getSigningKey() {
-        byte[] keyBytes;
-        try {
-            keyBytes = Decoders.BASE64.decode(jwtSecret);
-        } catch (IllegalArgumentException e) {
-            keyBytes = jwtSecret.getBytes(StandardCharsets.UTF_8);
+    @PostConstruct
+    public void validateJwtConfiguration() {
+        if (jwtSecret == null || jwtSecret.isBlank()) {
+            throw new IllegalStateException("Missing required JWT signing secret (app.jwt.secret / JWT_SECRET).");
         }
-        return Keys.hmacShaKeyFor(keyBytes);
+        byte[] keyBytes = decodeKeyBytes(jwtSecret.trim());
+        if (keyBytes.length < MIN_SECRET_BYTES) {
+            throw new IllegalStateException("JWT signing secret must be at least 32 bytes (256 bits) for HS256.");
+        }
+    }
+
+    private SecretKey getSigningKey() {
+        return Keys.hmacShaKeyFor(decodeKeyBytes(jwtSecret != null ? jwtSecret.trim() : ""));
+    }
+
+    private static byte[] decodeKeyBytes(String secret) {
+        if (secret == null || secret.isBlank()) {
+            return new byte[0];
+        }
+        try {
+            return Decoders.BASE64.decode(secret);
+        } catch (DecodingException | IllegalArgumentException e) {
+            return secret.getBytes(StandardCharsets.UTF_8);
+        }
     }
 
     public String generateToken(Authentication authentication) {
