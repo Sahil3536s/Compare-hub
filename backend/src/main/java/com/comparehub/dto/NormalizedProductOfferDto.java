@@ -20,9 +20,11 @@ public class NormalizedProductOfferDto {
     private String provider;
     private String externalProductId;
     @Builder.Default
-    private String dataSource = "LIVE"; // LIVE or DEMO
+    private String dataSource = "UNKNOWN"; // LIVE, DEMO, or UNKNOWN
     @Builder.Default
-    private Boolean live = true;
+    private Boolean live = false;
+    @Builder.Default
+    private String provenance = "UNVERIFIED";
     private BigDecimal price; // Listed / Base Price
     private BigDecimal currentPrice;
     private BigDecimal originalPrice;

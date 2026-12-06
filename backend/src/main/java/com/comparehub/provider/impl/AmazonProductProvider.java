@@ -20,6 +20,9 @@ public class AmazonProductProvider implements ProductProvider {
     @Value("${app.providers.amazon.enabled:true}")
     private boolean enabled;
 
+    @Value("${app.providers.amazon.demo-mode:false}")
+    private boolean demoMode;
+
     @Value("${app.providers.amazon.api-key:}")
     private String apiKey;
 
@@ -40,6 +43,9 @@ public class AmazonProductProvider implements ProductProvider {
                     .inStock(true)
                     .brand("Apple")
                     .category("Smartphones")
+                    .dataSource("DEMO")
+                    .live(false)
+                    .provenance("DEMO_DATA")
                     .build(),
             NormalizedProductOfferDto.builder()
                     .productName("Sony WH-1000XM5 Wireless Noise Cancelling Headphones - Black")
@@ -54,6 +60,9 @@ public class AmazonProductProvider implements ProductProvider {
                     .inStock(true)
                     .brand("Sony")
                     .category("Audio & Headphones")
+                    .dataSource("DEMO")
+                    .live(false)
+                    .provenance("DEMO_DATA")
                     .build(),
             NormalizedProductOfferDto.builder()
                     .productName("Apple MacBook Air 15-inch M3 Chip (16GB RAM, 512GB SSD) - Starlight")
@@ -68,6 +77,9 @@ public class AmazonProductProvider implements ProductProvider {
                     .inStock(true)
                     .brand("Apple")
                     .category("Laptops & Computers")
+                    .dataSource("DEMO")
+                    .live(false)
+                    .provenance("DEMO_DATA")
                     .build(),
             NormalizedProductOfferDto.builder()
                     .productName("Samsung Galaxy S24 Ultra 5G (12GB RAM, 256GB Titanium Gray)")
@@ -82,6 +94,9 @@ public class AmazonProductProvider implements ProductProvider {
                     .inStock(true)
                     .brand("Samsung")
                     .category("Smartphones")
+                    .dataSource("DEMO")
+                    .live(false)
+                    .provenance("DEMO_DATA")
                     .build(),
             NormalizedProductOfferDto.builder()
                     .productName("Sony PlayStation 5 Slim Console (Digital Edition)")
@@ -96,6 +111,9 @@ public class AmazonProductProvider implements ProductProvider {
                     .inStock(true)
                     .brand("Sony")
                     .category("Gaming & Consoles")
+                    .dataSource("DEMO")
+                    .live(false)
+                    .provenance("DEMO_DATA")
                     .build(),
             NormalizedProductOfferDto.builder()
                     .productName("Apple Watch Series 9 GPS 45mm Midnight Aluminum Case")
@@ -110,6 +128,9 @@ public class AmazonProductProvider implements ProductProvider {
                     .inStock(true)
                     .brand("Apple")
                     .category("Smart Watches & Wearables")
+                    .dataSource("DEMO")
+                    .live(false)
+                    .provenance("DEMO_DATA")
                     .build()
     );
 
@@ -139,12 +160,15 @@ public class AmazonProductProvider implements ProductProvider {
             return new ArrayList<>();
         }
 
-        // Do not present hardcoded catalogue entries as current marketplace offers.
+        if (demoMode) {
+            log.info("Amazon provider running in DEMO mode. Returning labelled sample data.");
+            return queryMockCatalog(query, page, pageSize);
+        }
+
         // Real marketplace API integration requires authorized credentials and implementation.
         log.warn("Amazon live product search is unavailable: authorized API integration is not configured.");
         return List.of();
     }
-
     public List<NormalizedProductOfferDto> fallbackSearch(String query, Throwable throwable) {
         return fallbackSearch(query, 1, 20, throwable);
     }

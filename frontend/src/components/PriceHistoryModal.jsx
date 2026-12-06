@@ -296,12 +296,19 @@ const MLPredictionSection = ({ productId, prediction: parentPred, loading: paren
       )}
 
       {/* Disclaimers */}
-      <div className="space-y-1 text-center">
-        <p className="text-xs font-semibold text-slate-600">
-          Next-day prediction is based on genuine historical price patterns and is not guaranteed.
-        </p>
-        <p className="text-[10px] text-slate-400 leading-relaxed">
-          Based on historical price patterns. Predicted prices are estimates, not guaranteed future prices.
+      <div className="space-y-2">
+        <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 text-left">
+          <p className="text-xs font-bold text-amber-900">
+            ⚠️ Experimental ML Prediction — Demo-Trained Model
+          </p>
+          <p className="text-[11px] text-amber-800 leading-relaxed mt-1">
+            This model was trained using synthetic sample price data, not verified real-world marketplace price history.
+            Predictions are experimental and must not be treated as reliable buying advice.
+          </p>
+        </div>
+        <p className="text-[10px] text-slate-400 leading-relaxed text-center">
+          The prediction uses available verified price-history observations as input.
+          Predicted prices are estimates, not guaranteed future prices.
           Deal quality classification is statistical, not ML-based.
         </p>
       </div>

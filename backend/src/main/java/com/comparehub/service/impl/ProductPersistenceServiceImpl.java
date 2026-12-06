@@ -67,11 +67,33 @@ public class ProductPersistenceServiceImpl implements ProductPersistenceService 
                                     .inStock(offerDto.getInStock() != null ? offerDto.getInStock() : true)
                                     .rating(rating)
                                     .deliveryText(offerDto.getDeliveryText())
+                                    .dataSource(
+                                        offerDto.getDataSource() != null
+                                            ? offerDto.getDataSource()
+                                            : "UNKNOWN"
+                                    )
+                                    .live(Boolean.TRUE.equals(offerDto.getLive()))
+                                    .provenance(
+                                        offerDto.getProvenance() != null
+                                            ? offerDto.getProvenance()
+                                            : "UNVERIFIED"
+                                    )
                                     .lastUpdated(Instant.now())
                                     .build();
                         } else {
                             targetOffer.setPrice(price);
                             targetOffer.setOriginalPrice(offerDto.getOriginalPrice());
+                            targetOffer.setDataSource(
+                                    offerDto.getDataSource() != null
+                                            ? offerDto.getDataSource()
+                                            : "UNKNOWN"
+                            );
+                            targetOffer.setLive(Boolean.TRUE.equals(offerDto.getLive()));
+                            targetOffer.setProvenance(
+                                    offerDto.getProvenance() != null
+                                            ? offerDto.getProvenance()
+                                            : "UNVERIFIED"
+                            );
                             targetOffer.setProductUrl(url.length() > 2000 ? url.substring(0, 2000) : url);
                             targetOffer.setInStock(offerDto.getInStock() != null ? offerDto.getInStock() : true);
                             if (rating != null) {
@@ -88,8 +110,8 @@ public class ProductPersistenceServiceImpl implements ProductPersistenceService 
                         // Strictly record genuine price history with VERIFIED_LIVE only for genuinely live offers.
                         // Never upgrade DEMO or UNKNOWN data.
                         boolean isGenuineLive = Boolean.TRUE.equals(offerDto.getLive())
-                                && "LIVE".equalsIgnoreCase(offerDto.getDataSource());
-
+                                && "LIVE".equalsIgnoreCase(offerDto.getDataSource())
+                                && "VERIFIED_LIVE".equalsIgnoreCase(offerDto.getProvenance());
                         if (isGenuineLive && price.compareTo(BigDecimal.ZERO) > 0) {
                             String currency = offerDto.getCurrency() != null ? offerDto.getCurrency() : "INR";
                             priceHistoryService.recordPriceIfChanged(
@@ -97,9 +119,9 @@ public class ProductPersistenceServiceImpl implements ProductPersistenceService 
                                     offerDto.getMerchant(),
                                     price,
                                     currency,
-                                    "LIVE",
-                                    true,
-                                    "VERIFIED_LIVE"
+                                    offerDto.getDataSource(),
+                                    offerDto.getLive(),
+                                    offerDto.getProvenance()
                             );
                         }
                     }

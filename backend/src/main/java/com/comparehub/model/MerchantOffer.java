@@ -59,6 +59,17 @@ public class MerchantOffer {
     @Size(max = 255, message = "Delivery text must not exceed 255 characters")
     @Column(name = "delivery_text", length = 255)
     private String deliveryText;
+    @Column(name = "data_source", nullable = false, length = 30)
+    @Builder.Default
+    private String dataSource = "UNKNOWN";
+
+    @Column(name = "is_live", nullable = false)
+    @Builder.Default
+    private Boolean live = false;
+
+    @Column(nullable = false, length = 50)
+    @Builder.Default
+    private String provenance = "UNVERIFIED";
 
     @Column(name = "last_updated", nullable = false)
     @Builder.Default

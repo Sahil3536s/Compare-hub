@@ -2,6 +2,9 @@ import React from 'react';
 import PriceBadge from './PriceBadge';
 
 export const MerchantOffer = ({ offer }) => {
+    const isDemoOffer =
+    offer.dataSource === 'DEMO' ||
+    offer.provenance === 'DEMO_DATA';
   const discountPercent = offer.originalPrice && offer.originalPrice > offer.price
     ? Math.round(((offer.originalPrice - offer.price) / offer.originalPrice) * 100)
     : 0;
@@ -35,13 +38,19 @@ export const MerchantOffer = ({ offer }) => {
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <h5 className="font-semibold text-sm text-slate-900">{offer.merchantName || offer.merchant}</h5>
+              {isDemoOffer && (
+                <span className="inline-block mt-1 px-2 py-1 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold tracking-wide">
+                  DEMO DATA · NOT LIVE PRICING
+                </span>
+              )}
               {offer.isCheapest && <PriceBadge type="cheapest" text="Lowest Price" />}
-              {offer.rating && (
+              {!isDemoOffer && offer.rating && (
                 <span className="text-xs text-slate-500 flex items-center gap-1">
                   ★ {offer.rating}
                 </span>
               )}
             </div>
+            {!isDemoOffer && (
             <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5">
               <span>{offer.deliveryTime}</span>
               <span>•</span>
@@ -49,6 +58,7 @@ export const MerchantOffer = ({ offer }) => {
                 {offer.inStock ? 'In Stock' : 'Out of Stock'}
               </span>
             </div>
+          )}
           </div>
         </div>
 

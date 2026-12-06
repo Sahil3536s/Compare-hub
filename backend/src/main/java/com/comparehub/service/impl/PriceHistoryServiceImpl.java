@@ -56,7 +56,22 @@ public class PriceHistoryServiceImpl implements PriceHistoryService {
         if (product == null || price == null || merchant == null || merchant.isBlank()) {
             return;
         }
+        String sanitizedDataSource = (dataSource != null && !dataSource.isBlank())
+                ? dataSource.trim().toUpperCase(Locale.ROOT)
+                : "UNKNOWN";
 
+        boolean live = Boolean.TRUE.equals(isLive)
+                && "LIVE".equalsIgnoreCase(sanitizedDataSource);
+
+        String resolvedProvenance;
+
+        if (live && (provenance == null || "VERIFIED_LIVE".equalsIgnoreCase(provenance.trim()))) {
+            resolvedProvenance = "VERIFIED_LIVE";
+        } else if ("DEMO".equalsIgnoreCase(sanitizedDataSource)) {
+            resolvedProvenance = "DEMO_DATA";
+        } else {
+            resolvedProvenance = "UNVERIFIED";
+        }
         Optional<ProductPriceHistory> latestOpt = priceHistoryRepository
                 .findTopByProductIdAndMerchantOrderByRecordedAtDesc(product.getId(), merchant.trim());
 
@@ -65,27 +80,17 @@ public class PriceHistoryServiceImpl implements PriceHistoryService {
             boolean priceUnchanged = latest.getPrice().compareTo(price) == 0;
             boolean recordedRecently = latest.getRecordedAt().isAfter(Instant.now().minus(24, ChronoUnit.HOURS));
 
-            if (priceUnchanged && recordedRecently) {
-                // Deduplication: Price is identical and within 24 hours, skip insert
+            boolean classificationUnchanged =
+                    Objects.equals(latest.getDataSource(), sanitizedDataSource)
+                    && Objects.equals(latest.getIsLive(), live)
+                    && Objects.equals(latest.getProvenance(), resolvedProvenance);
+
+            if (priceUnchanged && classificationUnchanged && recordedRecently) {
+                // Skip only when price and classification are unchanged within 24 hours.
                 return;
             }
         }
 
-        String sanitizedDataSource = (dataSource != null && !dataSource.isBlank())
-                ? dataSource.trim().toUpperCase(Locale.ROOT)
-                : "UNKNOWN";
-        boolean live = Boolean.TRUE.equals(isLive) && "LIVE".equalsIgnoreCase(sanitizedDataSource);
-
-        // Strictly assign VERIFIED_LIVE only when isLive == true AND dataSource == "LIVE".
-        // Never upgrade DEMO or UNKNOWN data.
-        String resolvedProvenance;
-        if (live && (provenance == null || "VERIFIED_LIVE".equalsIgnoreCase(provenance.trim()))) {
-            resolvedProvenance = "VERIFIED_LIVE";
-        } else if ("DEMO".equalsIgnoreCase(sanitizedDataSource)) {
-            resolvedProvenance = "DEMO_DATA";
-        } else {
-            resolvedProvenance = "UNVERIFIED";
-        }
 
         ProductPriceHistory entry = ProductPriceHistory.builder()
                 .product(product)

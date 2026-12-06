@@ -121,7 +121,7 @@ export const CanonicalProductCard = ({ product, onSave, isSaved = false }) => {
               )}
             </div>
 
-            {rating != null && !isNaN(Number(rating)) && Number(rating) > 0 && (
+            {!hasDemoOnly && rating != null && !isNaN(Number(rating)) && Number(rating) > 0 && (
               <div className="flex items-center gap-1 font-semibold text-slate-700">
                 <span className="text-amber-500">★</span>
                 <span>{Number(rating).toFixed(1)}</span>
@@ -175,7 +175,7 @@ export const CanonicalProductCard = ({ product, onSave, isSaved = false }) => {
               </div>
             </div>
 
-            {priceSpread != null && !isNaN(Number(priceSpread)) && Number(priceSpread) > 0 && (
+            {!hasDemoOnly && priceSpread != null && !isNaN(Number(priceSpread)) && Number(priceSpread) > 0 && (
               <div className="text-right">
                 <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full inline-block">
                   Save up to ₹{Number(priceSpread).toLocaleString('en-IN')}

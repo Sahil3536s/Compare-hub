@@ -77,6 +77,8 @@ services:
     environment:
       PORT: 8080
       SPRING_PROFILES_ACTIVE: prod
+      APP_PROVIDERS_MERCADO_ENABLED: "false"
+      APP_PROVIDERS_AMAZON_DEMO_MODE: "true"
       DATABASE_URL: jdbc:postgresql://postgres:5432/comparehub
       SPRING_DATASOURCE_USERNAME: postgres
       SPRING_DATASOURCE_PASSWORD: postgrespassword

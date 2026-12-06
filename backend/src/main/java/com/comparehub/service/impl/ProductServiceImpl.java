@@ -124,8 +124,9 @@ public class ProductServiceImpl implements ProductService {
                         .category(product.getCategory())
                         .canonicalKey(structuredAttrs != null ? structuredAttrs.getCanonicalKey() : null)
                         .attributes(specs)
-                        .dataSource("LIVE")
-                        .live(true)
+                        .dataSource(off.getDataSource())
+                        .live(off.getLive())
+                        .provenance(off.getProvenance())
                         .build();
                 normOffers.add(dto);
             }
