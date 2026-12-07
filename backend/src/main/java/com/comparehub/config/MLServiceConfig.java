@@ -12,9 +12,9 @@ public class MLServiceConfig {
 
     /**
      * Base URL of the FastAPI service, e.g. "http://ml-service:8000".
-     * Do NOT default to localhost – the environment must provide it.
+     * Falls back to app.ml.service-url (which reads ML_SERVICE_URL) and localhost for local dev.
      */
-    @Value("${ml.service.url}")
+    @Value("${ml.service.url:${app.ml.service-url:http://localhost:8000}}")
     private String baseUrl;
 
     public String getBaseUrl() {

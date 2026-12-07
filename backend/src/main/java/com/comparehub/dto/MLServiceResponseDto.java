@@ -7,9 +7,11 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.util.List;
+
 /**
  * DTO for deserializing the response from the FastAPI ML service.
- * Matches the NEW contract (next‑day prediction).
+ * Matches the canonical next-day prediction contract (schema v1.0).
  */
 @Data
 @Builder
@@ -17,6 +19,9 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class MLServiceResponseDto {
+
+    @JsonProperty("schema_version")
+    private String schemaVersion;
 
     @JsonProperty("status")
     private String status;
@@ -42,6 +47,21 @@ public class MLServiceResponseDto {
     @JsonProperty("recommendation_reason")
     private String recommendationReason;
 
+    @JsonProperty("prediction_lower_bound")
+    private Double predictionLowerBound;
+
+    @JsonProperty("prediction_upper_bound")
+    private Double predictionUpperBound;
+
+    @JsonProperty("prediction_spread")
+    private Double predictionSpread;
+
+    @JsonProperty("confidence_level")
+    private String confidenceLevel;
+
+    @JsonProperty("limitations")
+    private List<String> limitations;
+
     @JsonProperty("model_name")
     private String modelName;
 
@@ -50,6 +70,9 @@ public class MLServiceResponseDto {
 
     @JsonProperty("data_points_used")
     private Integer dataPointsUsed;
+
+    @JsonProperty("inference_duration_ms")
+    private Double inferenceDurationMs;
 
     @JsonProperty("message")
     private String message;

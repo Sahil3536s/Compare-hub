@@ -25,14 +25,14 @@
                                   +-----------v-----------+
                                   |   Spring Boot 3.3.4   |
                                   | (Render/Railway/AWS)  |
-                                  +-----+-----+-----+-----+
-                                        |     |     |
-               +------------------------+     |     +-------------------------+
-               |                              |                               |
-       +-------v--------+             +-------v--------+              +-------v--------+
-       |   PostgreSQL   |             |  Managed Redis |              | External APIs  |
-       | Flyway V1 - V4 |             | 2-Tier Caching |              | Multi-Provider |
-       +----------------+             +----------------+              +----------------+
+                                  +--+-----+-----+-----+--+
+                                     |     |     |     |
+         +---------------------------+     |     |     +---------------------------+
+         |                                 |     |                                 |
+ +-------v--------+             +----------v-+ +-v--------------+         +-------v--------+
+ |   PostgreSQL   |             | Managed    | | FastAPI ML     |         | External APIs  |
+ | Flyway V1 - V4 |             | Redis Cache| | Service (:8000)|         | Multi-Provider |
+ +----------------+             +------------+ +----------------+         +----------------+
 ```
 
 ---
@@ -46,7 +46,7 @@
 - **Interactive Price Trend Analysis**: 7D / 30D / 90D price history charts with dynamic averages and price-drop notifications.
 - **Resilient Fault Isolation**: Resilience4j circuit breakers and timeouts ensure third-party provider outages never crash comparisons.
 - **Security Hardened**: BCrypt (cost factor 12), strict CORS origins, rate limiting (10 req/min auth, 30 req/min search), CSP & HSTS security headers.
-- **Fully Automated Testing**: 82 JUnit 5 backend tests + 18 Vitest frontend tests (100% mocked, zero external API costs).
+- **Fully Automated Testing**: 399 JUnit 5 backend tests + 18 Vitest frontend tests (100% mocked, zero external API costs).
 
 ---
 
@@ -54,6 +54,7 @@
 
 - **Frontend**: React 18, Vite, Tailwind CSS, Axios, React Router, Vitest, React Testing Library, JSDOM.
 - **Backend**: Java 21, Spring Boot 3.3.4, Spring Data JPA, Spring Security, Flyway, Resilience4j, Lettuce Redis, Caffeine, Lombok, JUnit 5, Mockito.
+- **ML Price Prediction Service**: Python 3.11+, FastAPI 0.115, Pydantic v2, scikit-learn 1.5.2, pandas, joblib, pytest.
 - **Database & Cache**: PostgreSQL 16 (Flyway migrations `V1` to `V4`), Redis 7 / Caffeine in-memory cache.
 - **Deployment**: Vercel (Frontend SPA), Render / Railway / AWS (Backend Spring Boot), Docker & Docker Compose.
 
@@ -64,6 +65,7 @@
 ### 1. Prerequisites
 - **Java 21 JDK** (e.g. Eclipse Temurin or OpenJDK)
 - **Node.js 20+** and **npm**
+- **Python 3.11+** (for local FastAPI ML service)
 - **PostgreSQL 16+** (running on port 5432)
 - **Redis 7+** (optional, fallback to Caffeine enabled)
 - **Docker & Docker Compose** (optional)
@@ -83,8 +85,19 @@
 | `REDIS_HOST` | Redis host | `localhost` |
 | `REDIS_PORT` | Redis port | `6379` |
 | `REDIS_ENABLED` | Enable/disable Redis caching | `true` |
-| `JWT_SECRET` | 256-bit hexadecimal signing key | `404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970` |
+| `JWT_SECRET` | 256-bit hexadecimal signing key (supply your own; never commit real secrets) | `<your-random-256-bit-hex-secret>` |
 | `CORS_ALLOWED_ORIGINS` | Comma-separated allowed frontend origins | `http://localhost:5173,http://localhost:3000` |
+| `ML_SERVICE_URL` | FastAPI ML prediction service base URL | `http://localhost:8000` (local) / `http://ml-service:8000` (Docker) |
+| `MIN_HISTORY_POINTS` | Minimum verified price history points before calling ML | `20` |
+
+#### ML Service (`ml-service/` environment):
+| Variable | Description | Default |
+| :--- | :--- | :--- |
+| `MODEL_PATH` | Path to `.joblib` model artifact | `<repo>/pranav-ml/models/price_prediction_model.joblib` (Docker: `/app/pranav-ml/models/price_prediction_model.joblib`) |
+| `MIN_HISTORY_POINTS` | Minimum unique daily observations required | `20` |
+| `MAX_HISTORY_AGE_DAYS` | Maximum age (days) of latest price observation before `STALE_DATA` | `7` |
+| `BUY_WAIT_THRESHOLD_PCT` | Percentage delta threshold for `BUY_NOW` / `WAIT` vs `HOLD` | `2.5` |
+| `INFERENCE_TIMEOUT_SECONDS` | Inference execution timeout limit | `5.0` |
 
 #### Frontend (`frontend/.env`):
 | Variable | Description | Default / Example |
@@ -122,23 +135,6 @@
    }
    ```
 
-5. From now on, you don't need to run Maven manually. You can start everything with:
-
-docker compose up -d
-
-stop everything with:
-
-docker compose down
-
-and check status with:
-
-docker ps
-
-If you changed code and want Docker to rebuild it:
-
-docker compose up -d --build
-
-
 ---
 
 ### 4. Running Frontend Locally
@@ -159,14 +155,70 @@ docker compose up -d --build
 
 ---
 
-### 5. Running with Docker Compose
+### 5. Running the ML Price Prediction Service Locally (FastAPI)
 
-Run the entire platform (PostgreSQL, Redis, Backend, Frontend) with a single command:
-```bash
-docker-compose up --build
-```
-- Frontend: `http://localhost:3000`
-- Backend API: `http://localhost:8080`
+> **Model Notice:** `pranav-ml/models/price_prediction_model.joblib` is used as a **temporary Review 2 development baseline** (`RandomForestRegressor`, schema `1.0`) pending confirmation of Dinesh's final Review 3 model.
+
+1. Navigate to `ml-service/` and create a virtual environment:
+   ```powershell
+   cd ml-service
+   python -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   ```
+   *(On macOS/Linux: `python3 -m venv .venv && source .venv/bin/activate`)*
+2. Install pinned dependencies:
+   ```bash
+   pip install -r requirements.txt
+   ```
+3. Start the FastAPI inference server:
+   ```bash
+   uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+   ```
+4. Verify ML service health and model contract:
+   ```bash
+   curl http://localhost:8000/health
+   curl http://localhost:8000/model-info
+   ```
+
+---
+
+### 6. Backend & ML Service Integration
+
+- Spring Boot exposes `GET /api/products/{productId}/prediction` via `PricePredictionController`.
+- `PricePredictionServiceImpl` filters strictly for genuine price history (`isLive = true`, `dataSource = "LIVE"`, `provenance = "VERIFIED_LIVE"`) and enforces `MIN_HISTORY_POINTS` (default `20`).
+- `MLServiceClient` posts `schema_version = "1.0"` payloads to `${ML_SERVICE_URL}/predict` (defaults to `http://localhost:8000` locally, or `http://ml-service:8000` in Docker Compose) protected by the Resilience4j `mlService` circuit breaker (`5s` connect timeout, `10s` read timeout).
+- Recognized FastAPI statuses (`SUCCESS`, `INSUFFICIENT_DATA`, `STALE_DATA`, `MODEL_NOT_LOADED`, `ERROR`) plus uncertainty bounds (`predictionLowerBound`, `predictionUpperBound`, `predictionSpread`), `confidenceLevel`, `limitations`, and `inferenceDurationMs` are propagated cleanly to callers; outages degrade safely to `TEMPORARILY_UNAVAILABLE` without impacting comparison features.
+
+**API Documentation Links:**
+- **ML Service Swagger UI:** `http://localhost:8000/docs`
+- **ML Service ReDoc:** `http://localhost:8000/redoc`
+- **ML Health & Metadata:** `http://localhost:8000/health`, `http://localhost:8000/model-info`
+- **ML Service Detailed Reference:** [`ml-service/README.md`](ml-service/README.md)
+- **Spring Boot Prediction API:** `GET http://localhost:8080/api/products/{productId}/prediction`
+
+---
+
+### 7. Running with Docker Compose
+
+The root [`docker-compose.yml`](docker-compose.yml) orchestrates **PostgreSQL (`5432`)**, **Redis (`6379`)**, **FastAPI ML Service (`8000`)**, **Spring Boot Backend (`8080`)**, and **React Frontend (`3000`)**.
+
+1. Supply your own runtime secrets via environment variables or a gitignored `.env` file (at minimum `JWT_SECRET` for the backend `prod` profile; optionally `MAPBOX_ACCESS_TOKEN` and `AVIATIONSTACK_API_KEY`). **Never commit real secrets to version control:**
+   ```powershell
+   $env:JWT_SECRET = "<your-random-256-bit-hex-secret>"
+   ```
+2. Build and start the full stack:
+   ```bash
+   docker compose up -d --build
+   ```
+   - Frontend: `http://localhost:3000`
+   - Backend API: `http://localhost:8080` (`ML_SERVICE_URL=http://ml-service:8000`)
+   - ML Service: `http://localhost:8000` (mounts `./pranav-ml/models:/app/pranav-ml/models:ro` with `MODEL_PATH=/app/pranav-ml/models/price_prediction_model.joblib`)
+   - Useful lifecycle commands: `docker compose up -d` (start), `docker compose down` (stop), `docker ps` (check status).
+3. Check service health:
+   ```bash
+   curl http://localhost:8000/health
+   curl http://localhost:8080/api/health
+   ```
 
 ---
 
@@ -179,7 +231,7 @@ All automated tests use isolated mocks with **zero external API calls**.
 cd backend
 .\mvnw.cmd test
 ```
-*Result: 82 tests run, 0 failures, 0 errors, 100% BUILD SUCCESS.*
+*Result: 399 tests run, 0 failures, 0 errors, 100% BUILD SUCCESS.*
 
 ### Run Frontend Tests (Vitest + React Testing Library):
 ```powershell
@@ -187,6 +239,13 @@ cd frontend
 npm run test:run
 ```
 *Result: 7 test files passed, 18 tests passed, 100% SUCCESS.*
+
+### Run ML Service Tests (pytest):
+```powershell
+cd ml-service
+python -m pytest tests/ -v
+```
+*Result: 89 passed.*
 
 ### Run Full Test Suite in a Single Command:
 ```powershell
@@ -242,8 +301,9 @@ npm run build
    - `SPRING_DATASOURCE_USERNAME`: `<db-user>`
    - `SPRING_DATASOURCE_PASSWORD`: `<db-password>`
    - `REDIS_URL`: `rediss://default:<password>@<managed-redis-host>:6379`
-   - `JWT_SECRET`: `<your-random-256-bit-key>`
+   - `JWT_SECRET`: `<your-random-256-bit-hex-secret>` (generate your own secret; never commit real secrets)
    - `CORS_ALLOWED_ORIGINS`: `https://your-frontend.vercel.app`
+   - `ML_SERVICE_URL`: `https://your-ml-service-url` (optional; if omitted or unreachable, Spring Boot circuit-breaker degrades ML prediction safely)
 5. Set Health Check Path: `/api/health`
 6. Deploy!
 

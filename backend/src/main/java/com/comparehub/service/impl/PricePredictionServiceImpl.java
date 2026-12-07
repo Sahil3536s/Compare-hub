@@ -96,20 +96,58 @@ public class PricePredictionServiceImpl implements com.comparehub.service.PriceP
         }
 
         MLServiceResponseDto mlResponse = mlResponseOpt.get();
+        String rawStatus = mlResponse.getStatus();
 
-        // 7. Validate ML response
-        if ("INSUFFICIENT_DATA".equalsIgnoreCase(mlResponse.getStatus())) {
-            return PricePredictionResponseDto.builder()
-                    .status("INSUFFICIENT_DATA")
-                    .productId(productId)
-                    .productName(product.getName())
-                    .dataPointsUsed(mlResponse.getDataPointsUsed())
-                    .message("More price history is required before a reliable prediction can be generated.")
-                    .build();
+        // 7. Handle recognized non-SUCCESS ML statuses explicitly
+        if ("INSUFFICIENT_DATA".equalsIgnoreCase(rawStatus)) {
+            return buildStatusResponse(
+                    "INSUFFICIENT_DATA",
+                    productId,
+                    product.getName(),
+                    mlResponse,
+                    mlResponse.getDataPointsUsed() != null ? mlResponse.getDataPointsUsed() : genuineHistory.size(),
+                    "More price history is required before a reliable prediction can be generated."
+            );
         }
 
-        if (!"SUCCESS".equalsIgnoreCase(mlResponse.getStatus())) {
-            log.warn("ML service returned non-successful status '{}' for product {}", mlResponse.getStatus(), productId);
+        if ("STALE_DATA".equalsIgnoreCase(rawStatus)) {
+            log.info("ML service reported STALE_DATA for product {}", productId);
+            return buildStatusResponse(
+                    "STALE_DATA",
+                    productId,
+                    product.getName(),
+                    mlResponse,
+                    mlResponse.getDataPointsUsed() != null ? mlResponse.getDataPointsUsed() : genuineHistory.size(),
+                    "Price history is too old to generate a reliable next-day prediction."
+            );
+        }
+
+        if ("MODEL_NOT_LOADED".equalsIgnoreCase(rawStatus)) {
+            log.warn("ML service reported MODEL_NOT_LOADED for product {}", productId);
+            return buildStatusResponse(
+                    "MODEL_NOT_LOADED",
+                    productId,
+                    product.getName(),
+                    mlResponse,
+                    mlResponse.getDataPointsUsed(),
+                    "Prediction model is currently unavailable."
+            );
+        }
+
+        if ("ERROR".equalsIgnoreCase(rawStatus)) {
+            log.warn("ML service reported ERROR for product {}: {}", productId, mlResponse.getMessage());
+            return buildStatusResponse(
+                    "ERROR",
+                    productId,
+                    product.getName(),
+                    mlResponse,
+                    mlResponse.getDataPointsUsed(),
+                    "An error occurred while generating the price prediction."
+            );
+        }
+
+        if (!"SUCCESS".equalsIgnoreCase(rawStatus)) {
+            log.warn("ML service returned unrecognized status '{}' for product {}", rawStatus, productId);
             return PricePredictionResponseDto.builder()
                     .status("INVALID_RESPONSE")
                     .productId(productId)
@@ -131,6 +169,29 @@ public class PricePredictionServiceImpl implements com.comparehub.service.PriceP
 
         // 8. Map ML response to frontend DTO
         return mapToResponseDto(mlResponse, productId, product.getName());
+    }
+
+    private PricePredictionResponseDto buildStatusResponse(
+            String normalizedStatus,
+            Long productId,
+            String productName,
+            MLServiceResponseDto mlResponse,
+            Integer fallbackDataPointsUsed,
+            String defaultMessage) {
+        String message = (mlResponse.getMessage() != null && !mlResponse.getMessage().isBlank())
+                ? mlResponse.getMessage()
+                : defaultMessage;
+        return PricePredictionResponseDto.builder()
+                .schemaVersion(mlResponse.getSchemaVersion())
+                .status(normalizedStatus)
+                .productId(productId)
+                .productName(productName)
+                .dataPointsUsed(fallbackDataPointsUsed)
+                .inferenceDurationMs(isValidNonNegativeFinite(mlResponse.getInferenceDurationMs())
+                        ? mlResponse.getInferenceDurationMs()
+                        : null)
+                .message(message)
+                .build();
     }
 
     /**
@@ -169,23 +230,48 @@ public class PricePredictionServiceImpl implements com.comparehub.service.PriceP
     }
 
     private boolean isValidMLResponse(MLServiceResponseDto ml) {
-        // New contract validation – ensure required numeric fields are present and sensible
         if (ml.getStatus() == null) return false;
         if ("SUCCESS".equalsIgnoreCase(ml.getStatus())) {
-            if (ml.getCurrentPrice() == null || ml.getPredictedPrice() == null) return false;
-            if (ml.getCurrentPrice() <= 0 || ml.getPredictedPrice() <= 0) return false;
-            if (Double.isNaN(ml.getCurrentPrice()) || Double.isInfinite(ml.getCurrentPrice())) return false;
-            if (Double.isNaN(ml.getPredictedPrice()) || Double.isInfinite(ml.getPredictedPrice())) return false;
-            if (ml.getPredictedChange() != null && (Double.isNaN(ml.getPredictedChange()) || Double.isInfinite(ml.getPredictedChange()))) return false;
-            if (ml.getPredictedChangePercent() != null && (Double.isNaN(ml.getPredictedChangePercent()) || Double.isInfinite(ml.getPredictedChangePercent()))) return false;
+            Double currentPrice = ml.getCurrentPrice();
+            Double predictedPrice = ml.getPredictedPrice();
+            if (!isPositiveFinite(currentPrice) || !isPositiveFinite(predictedPrice)) return false;
+            if (!isOptionalFinite(ml.getPredictedChange())) return false;
+            if (!isOptionalFinite(ml.getPredictedChangePercent())) return false;
+
+            Double lower = ml.getPredictionLowerBound();
+            Double upper = ml.getPredictionUpperBound();
+            Double spread = ml.getPredictionSpread();
+            Double durationMs = ml.getInferenceDurationMs();
+
+            if (lower != null && (!Double.isFinite(lower) || lower < 0)) return false;
+            if (upper != null && (!Double.isFinite(upper) || upper < 0)) return false;
+            if (spread != null && (!Double.isFinite(spread) || spread < 0)) return false;
+            if (durationMs != null && (!Double.isFinite(durationMs) || durationMs < 0)) return false;
+
+            if (lower != null && upper != null && lower > upper) return false;
+            if (lower != null && predictedPrice < lower) return false;
+            if (upper != null && predictedPrice > upper) return false;
         }
         return true;
+    }
+
+    private static boolean isPositiveFinite(Double value) {
+        return value != null && Double.isFinite(value) && value > 0;
+    }
+
+    private static boolean isOptionalFinite(Double value) {
+        return value == null || Double.isFinite(value);
+    }
+
+    private static boolean isValidNonNegativeFinite(Double value) {
+        return value != null && Double.isFinite(value) && value >= 0;
     }
 
     private PricePredictionResponseDto mapToResponseDto(
             MLServiceResponseDto ml, Long productId, String productName) {
 
         var builder = PricePredictionResponseDto.builder()
+                .schemaVersion(ml.getSchemaVersion())
                 .status(ml.getStatus())
                 .productId(productId)
                 .productName(productName)
@@ -194,7 +280,10 @@ public class PricePredictionServiceImpl implements com.comparehub.service.PriceP
                 .modelName(ml.getModelName())
                 .modelVersion(ml.getModelVersion())
                 .recommendation(ml.getRecommendation())
-                .recommendationReason(ml.getRecommendationReason());
+                .recommendationReason(ml.getRecommendationReason())
+                .predictionSpread(ml.getPredictionSpread())
+                .confidenceLevel(ml.getConfidenceLevel())
+                .inferenceDurationMs(ml.getInferenceDurationMs());
 
         if (ml.getCurrentPrice() != null) {
             builder.currentPrice(java.math.BigDecimal.valueOf(ml.getCurrentPrice()));
@@ -207,6 +296,15 @@ public class PricePredictionServiceImpl implements com.comparehub.service.PriceP
         }
         if (ml.getPredictedChangePercent() != null) {
             builder.predictedChangePercent(ml.getPredictedChangePercent());
+        }
+        if (ml.getPredictionLowerBound() != null) {
+            builder.predictionLowerBound(java.math.BigDecimal.valueOf(ml.getPredictionLowerBound()));
+        }
+        if (ml.getPredictionUpperBound() != null) {
+            builder.predictionUpperBound(java.math.BigDecimal.valueOf(ml.getPredictionUpperBound()));
+        }
+        if (ml.getLimitations() != null) {
+            builder.limitations(List.copyOf(ml.getLimitations()));
         }
         return builder.build();
     }

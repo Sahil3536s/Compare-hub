@@ -17,6 +17,10 @@ import java.util.List;
 @AllArgsConstructor
 public class MLPredictionRequestDto {
 
+    @Builder.Default
+    @JsonProperty("schema_version")
+    private String schemaVersion = "1.0";
+
     @JsonProperty("product_id")
     private Long productId;
 
