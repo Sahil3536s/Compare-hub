@@ -7,9 +7,11 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.util.List;
+
 /**
  * DTO returned by Spring Boot to the React frontend for ML price prediction.
- * Fields align with the NEW FastAPI next‑day prediction contract.
+ * Fields align with the canonical FastAPI next-day prediction contract (schema v1.0).
  */
 @Data
 @Builder
@@ -18,7 +20,10 @@ import lombok.NoArgsConstructor;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class PricePredictionResponseDto {
 
-    /** Status of the prediction: SUCCESS, INSUFFICIENT_DATA, ML_UNAVAILABLE, MODEL_NOT_LOADED, ERROR */
+    /** Contract schema version (e.g., "1.0") */
+    private String schemaVersion;
+
+    /** Status of the prediction: SUCCESS, INSUFFICIENT_DATA, STALE_DATA, MODEL_NOT_LOADED, TEMPORARILY_UNAVAILABLE, INVALID_RESPONSE, ERROR */
     private String status;
 
     private Long productId;
@@ -36,6 +41,21 @@ public class PricePredictionResponseDto {
     /** Percentage change (e.g., 1.06) */
     private Double predictedChangePercent;
 
+    /** Ensemble tree-disagreement lower bound (not a calibrated confidence interval) */
+    private java.math.BigDecimal predictionLowerBound;
+
+    /** Ensemble tree-disagreement upper bound (not a calibrated confidence interval) */
+    private java.math.BigDecimal predictionUpperBound;
+
+    /** Observed standard deviation across Random Forest trees */
+    private Double predictionSpread;
+
+    /** Ordinal confidence level: HIGH, MEDIUM, or LOW */
+    private String confidenceLevel;
+
+    /** Transparent model scope and limitations */
+    private List<String> limitations;
+
     /** BUY_NOW, WAIT, or HOLD */
     private String recommendation;
 
@@ -52,6 +72,9 @@ public class PricePredictionResponseDto {
     /** Number of real price‑history observations used */
     private Integer dataPointsUsed;
 
-    /** Optional informational message (e.g., insufficient data) */
+    /** FastAPI inference execution duration in milliseconds */
+    private Double inferenceDurationMs;
+
+    /** Optional informational message (e.g., insufficient data or stale history) */
     private String message;
 }

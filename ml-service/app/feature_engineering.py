@@ -13,8 +13,9 @@ Features:
 The Review 2 model predicts the next day's price.
 """
 
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Tuple
 
+import numpy as np
 import pandas as pd
 
 
@@ -24,6 +25,66 @@ FEATURE_COLUMNS = [
     "7_day_average",
     "price_change",
 ]
+
+
+def analyze_and_clean_price_points(
+    price_points: List[Dict[str, Any]]
+) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+    """
+    Validate, clean, chronologically sort, and explicitly deduplicate price points.
+
+    Duplicate calendar dates (e.g., multiple merchant observations on the same day)
+    are explicitly counted and consolidated by retaining the latest observation per date.
+
+    Returns:
+        (cleaned_df, diagnostics_dict)
+    """
+    diagnostics: Dict[str, Any] = {
+        "raw_count": len(price_points) if price_points else 0,
+        "valid_count": 0,
+        "unique_dates_count": 0,
+        "duplicate_dates_count": 0,
+        "duplicate_dates": [],
+        "latest_date": None,
+    }
+
+    if not price_points:
+        return pd.DataFrame(), diagnostics
+
+    df = pd.DataFrame(price_points)
+
+    if "date" not in df.columns or "price" not in df.columns:
+        return pd.DataFrame(), diagnostics
+
+    df["date"] = pd.to_datetime(df["date"], errors="coerce")
+    df["price"] = pd.to_numeric(df["price"], errors="coerce")
+
+    df = df.dropna(subset=["date", "price"])
+    df = df[np.isfinite(df["price"]) & (df["price"] > 0)]
+
+    if df.empty:
+        return pd.DataFrame(), diagnostics
+
+    diagnostics["valid_count"] = int(len(df))
+
+    # Stable sort preserves chronological/incoming tie order for same-day multi-merchant points
+    df = df.sort_values("date", kind="mergesort").reset_index(drop=True)
+
+    # Detect duplicate calendar dates explicitly before consolidating
+    duplicated_mask = df.duplicated(subset=["date"], keep=False)
+    if duplicated_mask.any():
+        dup_dates = sorted(
+            {ts.strftime("%Y-%m-%d") for ts in df.loc[duplicated_mask, "date"]}
+        )
+        diagnostics["duplicate_dates"] = dup_dates
+
+    before_dedup = len(df)
+    df = df.drop_duplicates(subset=["date"], keep="last").reset_index(drop=True)
+    diagnostics["duplicate_dates_count"] = int(before_dedup - len(df))
+    diagnostics["unique_dates_count"] = int(len(df))
+    diagnostics["latest_date"] = df["date"].iloc[-1].date()
+
+    return df, diagnostics
 
 
 def build_features_from_price_points(
@@ -49,58 +110,13 @@ def build_features_from_price_points(
         - price_change
     """
 
-    if not price_points:
-        return pd.DataFrame()
-
-    # -----------------------------------------------------
-    # 1. Convert input to DataFrame
-    # -----------------------------------------------------
-
-    df = pd.DataFrame(price_points)
-
-    if "date" not in df.columns or "price" not in df.columns:
-        return pd.DataFrame()
-
-    # -----------------------------------------------------
-    # 2. Clean dates and prices
-    # -----------------------------------------------------
-
-    df["date"] = pd.to_datetime(
-        df["date"],
-        errors="coerce"
-    )
-
-    df["price"] = pd.to_numeric(
-        df["price"],
-        errors="coerce"
-    )
-
-    # Remove invalid observations
-    df = df.dropna(
-        subset=["date", "price"]
-    )
-
-    # Prices must be positive
-    df = df[df["price"] > 0]
+    df, _ = analyze_and_clean_price_points(price_points)
 
     if df.empty:
         return pd.DataFrame()
 
     # -----------------------------------------------------
-    # 3. Sort chronologically
-    # -----------------------------------------------------
-
-    df = (
-        df.sort_values("date")
-        .drop_duplicates(
-            subset=["date"],
-            keep="last"
-        )
-        .reset_index(drop=True)
-    )
-
-    # -----------------------------------------------------
-    # 4. Create the four model features
+    # Create the four model features
     # -----------------------------------------------------
 
     # Price at the current observation t
@@ -131,7 +147,7 @@ def build_features_from_price_points(
     )
 
     # -----------------------------------------------------
-    # 5. Remove rows with incomplete features
+    # Remove rows with incomplete features
     # -----------------------------------------------------
 
     df = df.dropna(
@@ -142,7 +158,7 @@ def build_features_from_price_points(
         return pd.DataFrame()
 
     # -----------------------------------------------------
-    # 6. Return the features required by the model
+    # Return the features required by the model
     # -----------------------------------------------------
 
     return df[

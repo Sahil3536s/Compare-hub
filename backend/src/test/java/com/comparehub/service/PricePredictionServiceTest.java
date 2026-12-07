@@ -95,32 +95,148 @@ class PricePredictionServiceTest {
     void shouldReturnSuccessPredictionWhenMLServiceResponds() {
         when(productRepository.findById(1L)).thenReturn(Optional.of(testProduct));
         when(priceHistoryRepository.findByProductIdOrderByRecordedAtAsc(1L))
-                .thenReturn(buildHistory(25));
+                .thenReturn(buildHistory(30));
 
         MLServiceResponseDto mlResponse = MLServiceResponseDto.builder()
+                .schemaVersion("1.0")
                 .status("SUCCESS")
                 .productId(1L)
                 .currentPrice(58999.0)
                 .predictedPrice(56500.0)
                 .predictedChange(-2499.0)
                 .predictedChangePercent(-4.24)
+                .predictionLowerBound(55800.0)
+                .predictionUpperBound(57200.0)
+                .predictionSpread(700.0)
+                .confidenceLevel("HIGH")
+                .limitations(List.of("Next-day (t+1) estimator only."))
                 .recommendation("WAIT")
                 .recommendationReason("Price may decrease tomorrow.")
                 .modelName("RandomForestRegressor")
                 .modelVersion("1.0")
-                .dataPointsUsed(25)
+                .dataPointsUsed(30)
+                .inferenceDurationMs(14.25)
                 .build();
 
         when(mlServiceClient.predict(eq(1L), anyList())).thenReturn(Optional.of(mlResponse));
 
         PricePredictionResponseDto result = service.getPricePrediction(1L);
 
+        assertEquals("1.0", result.getSchemaVersion());
         assertEquals("SUCCESS", result.getStatus());
         assertEquals("iPhone 15 Pro", result.getProductName());
         assertEquals("WAIT", result.getRecommendation());
         assertEquals(new BigDecimal("58999.0"), result.getCurrentPrice());
         assertEquals(new BigDecimal("56500.0"), result.getPredictedPrice());
+        assertEquals(new BigDecimal("55800.0"), result.getPredictionLowerBound());
+        assertEquals(new BigDecimal("57200.0"), result.getPredictionUpperBound());
+        assertEquals(700.0, result.getPredictionSpread());
+        assertEquals("HIGH", result.getConfidenceLevel());
+        assertEquals(List.of("Next-day (t+1) estimator only."), result.getLimitations());
+        assertEquals(14.25, result.getInferenceDurationMs());
         assertEquals("RandomForestRegressor", result.getModelName());
+    }
+
+    @Test
+    void shouldRemainBackwardCompatibleWhenOptionalUncertaintyFieldsAreMissing() {
+        when(productRepository.findById(1L)).thenReturn(Optional.of(testProduct));
+        when(priceHistoryRepository.findByProductIdOrderByRecordedAtAsc(1L))
+                .thenReturn(buildHistory(25));
+
+        MLServiceResponseDto legacyContractResponse = MLServiceResponseDto.builder()
+                .status("SUCCESS")
+                .productId(1L)
+                .currentPrice(58000.0)
+                .predictedPrice(58200.0)
+                .predictedChange(200.0)
+                .predictedChangePercent(0.34)
+                .recommendation("HOLD")
+                .modelName("RandomForestRegressor")
+                .modelVersion("1.0")
+                .dataPointsUsed(25)
+                .build();
+
+        when(mlServiceClient.predict(eq(1L), anyList())).thenReturn(Optional.of(legacyContractResponse));
+
+        PricePredictionResponseDto result = service.getPricePrediction(1L);
+
+        assertEquals("SUCCESS", result.getStatus());
+        assertNull(result.getPredictionLowerBound());
+        assertNull(result.getPredictionUpperBound());
+        assertNull(result.getPredictionSpread());
+        assertNull(result.getConfidenceLevel());
+        assertNull(result.getLimitations());
+    }
+
+    // ── Explicit FastAPI status mapping ──
+
+    @Test
+    void shouldMapStaleDataStatusWithFastApiMessage() {
+        when(productRepository.findById(1L)).thenReturn(Optional.of(testProduct));
+        when(priceHistoryRepository.findByProductIdOrderByRecordedAtAsc(1L))
+                .thenReturn(buildHistory(25));
+
+        MLServiceResponseDto staleResponse = MLServiceResponseDto.builder()
+                .schemaVersion("1.0")
+                .status("STALE_DATA")
+                .productId(1L)
+                .dataPointsUsed(25)
+                .inferenceDurationMs(2.5)
+                .message("Latest price observation is 12 days old.")
+                .build();
+
+        when(mlServiceClient.predict(eq(1L), anyList())).thenReturn(Optional.of(staleResponse));
+
+        PricePredictionResponseDto result = service.getPricePrediction(1L);
+
+        assertEquals("STALE_DATA", result.getStatus());
+        assertEquals("1.0", result.getSchemaVersion());
+        assertEquals(25, result.getDataPointsUsed());
+        assertEquals("Latest price observation is 12 days old.", result.getMessage());
+        assertNull(result.getPredictedPrice());
+    }
+
+    @Test
+    void shouldMapModelNotLoadedStatusExplicitly() {
+        when(productRepository.findById(1L)).thenReturn(Optional.of(testProduct));
+        when(priceHistoryRepository.findByProductIdOrderByRecordedAtAsc(1L))
+                .thenReturn(buildHistory(25));
+
+        MLServiceResponseDto notLoaded = MLServiceResponseDto.builder()
+                .schemaVersion("1.0")
+                .status("MODEL_NOT_LOADED")
+                .productId(1L)
+                .message("Model could not be loaded.")
+                .build();
+
+        when(mlServiceClient.predict(eq(1L), anyList())).thenReturn(Optional.of(notLoaded));
+
+        PricePredictionResponseDto result = service.getPricePrediction(1L);
+
+        assertEquals("MODEL_NOT_LOADED", result.getStatus());
+        assertEquals("Model could not be loaded.", result.getMessage());
+        assertNull(result.getPredictedPrice());
+    }
+
+    @Test
+    void shouldMapErrorStatusExplicitlyWithSafeFallbackMessage() {
+        when(productRepository.findById(1L)).thenReturn(Optional.of(testProduct));
+        when(priceHistoryRepository.findByProductIdOrderByRecordedAtAsc(1L))
+                .thenReturn(buildHistory(25));
+
+        MLServiceResponseDto errorResponse = MLServiceResponseDto.builder()
+                .schemaVersion("1.0")
+                .status("ERROR")
+                .productId(1L)
+                .build();
+
+        when(mlServiceClient.predict(eq(1L), anyList())).thenReturn(Optional.of(errorResponse));
+
+        PricePredictionResponseDto result = service.getPricePrediction(1L);
+
+        assertEquals("ERROR", result.getStatus());
+        assertNotNull(result.getMessage());
+        assertNull(result.getPredictedPrice());
     }
 
     // ── ML service unavailable ──
@@ -200,6 +316,77 @@ class PricePredictionServiceTest {
 
         assertEquals("INVALID_RESPONSE", result.getStatus());
         assertNull(result.getPredictedPrice());
+    }
+
+    @Test
+    void shouldRejectInvertedOrOutOfBoundsUncertaintyValues() {
+        when(productRepository.findById(1L)).thenReturn(Optional.of(testProduct));
+        when(priceHistoryRepository.findByProductIdOrderByRecordedAtAsc(1L))
+                .thenReturn(buildHistory(25));
+
+        MLServiceResponseDto invertedBounds = MLServiceResponseDto.builder()
+                .status("SUCCESS")
+                .productId(1L)
+                .currentPrice(55000.0)
+                .predictedPrice(56000.0)
+                .predictionLowerBound(58000.0)
+                .predictionUpperBound(54000.0)
+                .build();
+
+        when(mlServiceClient.predict(eq(1L), anyList())).thenReturn(Optional.of(invertedBounds));
+        assertEquals("INVALID_RESPONSE", service.getPricePrediction(1L).getStatus());
+
+        MLServiceResponseDto predictedOutsideBounds = MLServiceResponseDto.builder()
+                .status("SUCCESS")
+                .productId(1L)
+                .currentPrice(55000.0)
+                .predictedPrice(60000.0)
+                .predictionLowerBound(54000.0)
+                .predictionUpperBound(58000.0)
+                .build();
+
+        when(mlServiceClient.predict(eq(1L), anyList())).thenReturn(Optional.of(predictedOutsideBounds));
+        assertEquals("INVALID_RESPONSE", service.getPricePrediction(1L).getStatus());
+    }
+
+    @Test
+    void shouldRejectNegativeOrNonFiniteUncertaintyAndDurationValues() {
+        when(productRepository.findById(1L)).thenReturn(Optional.of(testProduct));
+        when(priceHistoryRepository.findByProductIdOrderByRecordedAtAsc(1L))
+                .thenReturn(buildHistory(25));
+
+        MLServiceResponseDto negativeSpread = MLServiceResponseDto.builder()
+                .status("SUCCESS")
+                .productId(1L)
+                .currentPrice(55000.0)
+                .predictedPrice(56000.0)
+                .predictionSpread(-10.0)
+                .build();
+
+        when(mlServiceClient.predict(eq(1L), anyList())).thenReturn(Optional.of(negativeSpread));
+        assertEquals("INVALID_RESPONSE", service.getPricePrediction(1L).getStatus());
+
+        MLServiceResponseDto nanLowerBound = MLServiceResponseDto.builder()
+                .status("SUCCESS")
+                .productId(1L)
+                .currentPrice(55000.0)
+                .predictedPrice(56000.0)
+                .predictionLowerBound(Double.NaN)
+                .build();
+
+        when(mlServiceClient.predict(eq(1L), anyList())).thenReturn(Optional.of(nanLowerBound));
+        assertEquals("INVALID_RESPONSE", service.getPricePrediction(1L).getStatus());
+
+        MLServiceResponseDto infiniteDuration = MLServiceResponseDto.builder()
+                .status("SUCCESS")
+                .productId(1L)
+                .currentPrice(55000.0)
+                .predictedPrice(56000.0)
+                .inferenceDurationMs(Double.POSITIVE_INFINITY)
+                .build();
+
+        when(mlServiceClient.predict(eq(1L), anyList())).thenReturn(Optional.of(infiniteDuration));
+        assertEquals("INVALID_RESPONSE", service.getPricePrediction(1L).getStatus());
     }
 
     @Test

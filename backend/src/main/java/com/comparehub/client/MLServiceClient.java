@@ -3,6 +3,7 @@ package com.comparehub.client;
 import com.comparehub.dto.MLServiceResponseDto;
 import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -30,6 +31,7 @@ public class MLServiceClient {
 
     private final RestClient restClient;
 
+    @Autowired
     public MLServiceClient(
             @Value("${app.ml.service-url:http://localhost:8000}") String mlServiceUrl) {
 
@@ -44,6 +46,16 @@ public class MLServiceClient {
                 .build();
 
         log.info("[ML] MLServiceClient configured with base URL: {}", mlServiceUrl);
+    }
+
+    /**
+     * Package-private constructor for unit/contract testing with MockRestServiceServer.
+     */
+    MLServiceClient(RestClient.Builder restClientBuilder, String mlServiceUrl) {
+        this.restClient = restClientBuilder
+                .baseUrl(mlServiceUrl)
+                .defaultHeader("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                .build();
     }
 
     /**

@@ -12,7 +12,12 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from app.feature_engineering import build_features_from_price_points, FEATURE_COLUMNS, build_training_dataset
+from app.feature_engineering import (
+    analyze_and_clean_price_points,
+    build_features_from_price_points,
+    FEATURE_COLUMNS,
+    build_training_dataset,
+)
 
 
 def make_points(n: int = 30, start_price: float = 50000.0, step: float = 0.0):
@@ -96,6 +101,27 @@ class TestBuildFeaturesFromPricePoints:
         for col in FEATURE_COLUMNS:
             if col in df.columns:
                 assert not np.isinf(df[col]).any(), f"Inf values in column: {col}"
+
+    def test_inf_prices_are_removed_during_cleaning(self):
+        points = make_points(15) + [
+            {"date": "2026-01-01", "price": float("inf")},
+            {"date": "2026-01-02", "price": float("-inf")},
+        ]
+        cleaned, diag = analyze_and_clean_price_points(points)
+        assert len(cleaned) == 15
+        assert diag["valid_count"] == 15
+        assert np.isfinite(cleaned["price"]).all()
+
+    def test_duplicate_dates_detected_and_consolidated_latest_wins(self):
+        points = make_points(10)
+        dup_date = points[-1]["date"]
+        points.append({"date": dup_date, "price": 77777.0, "merchant": "Flipkart"})
+        cleaned, diag = analyze_and_clean_price_points(points)
+        assert diag["raw_count"] == 11
+        assert diag["unique_dates_count"] == 10
+        assert diag["duplicate_dates_count"] == 1
+        assert diag["duplicate_dates"] == [dup_date]
+        assert float(cleaned.iloc[-1]["price"]) == 77777.0
 
 
 class TestBuildTrainingDataset:

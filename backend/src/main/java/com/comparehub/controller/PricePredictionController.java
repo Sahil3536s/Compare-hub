@@ -32,10 +32,12 @@ public class PricePredictionController {
      * with the {@code status} field indicating the outcome:
      * <ul>
      *   <li>SUCCESS — prediction available</li>
-     *   <li>INSUFFICIENT_DATA — not enough price history yet</li>
-     *   <li>ML_UNAVAILABLE — ML service is down (comparison features still work)</li>
-     *   <li>MODEL_NOT_LOADED — model not yet trained</li>
-     *   <li>ERROR — unexpected error</li>
+     *   <li>INSUFFICIENT_DATA — not enough genuine price history yet</li>
+     *   <li>STALE_DATA — latest price history observation exceeds the freshness threshold</li>
+     *   <li>MODEL_NOT_LOADED — ML model artifact is unavailable or failed contract checks</li>
+     *   <li>TEMPORARILY_UNAVAILABLE — ML service is unreachable or circuit breaker fallback triggered (comparison features still work)</li>
+     *   <li>INVALID_RESPONSE — ML service returned an unrecognized status or failed integrity checks</li>
+     *   <li>ERROR — unexpected error, validation error, or timeout</li>
      * </ul>
      *
      * @param productId the product to predict for
