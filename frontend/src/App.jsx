@@ -10,6 +10,7 @@ import SmartphonesPage from './pages/SmartphonesPage';
 import LaptopsPage from './pages/LaptopsPage';
 import SmartCartPage from './pages/SmartCartPage';
 import FlightsPage from './pages/FlightsPage';
+import TrainsPage from './pages/TrainsPage';
 import RidesPage from './pages/RidesPage';
 import AlertsPage from './pages/AlertsPage';
 import AccountSettingsPage from './pages/AccountSettingsPage';
@@ -50,6 +51,7 @@ function App() {
                 <Route path="budget" element={<BudgetAssistantPage />} />
                 <Route path="decision-engine" element={<DecisionEnginePage />} />
                 <Route path="flights" element={<FlightsPage />} />
+                <Route path="trains" element={<TrainsPage />} />
                 <Route path="rides" element={<RidesPage />} />
                 <Route path="alerts" element={<AlertsPage />} />
                 <Route path="settings" element={<AccountSettingsPage />} />
